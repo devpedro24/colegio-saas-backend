@@ -8,6 +8,8 @@ use App\Models\Academico\AsignacionDocente;
 use App\Models\Academico\Evento;
 use App\Models\Academico\Grupo;
 use App\Models\User;
+use App\Support\OpaqueUrlToken;
+use Illuminate\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -58,6 +60,41 @@ final class EventAccess
             $query->where('institucional', true)->orWhere('created_by', $user->id)
                 ->orWhereHas('grupos', fn ($q) => $q->whereIn('grupos.id', $groups));
         });
+    }
+
+    public function notices(User $user): array
+    {
+        $avisos = $this->visible($user)
+            ->where('institucional', true)->where('categoria', 'aviso')->where('estado', 'publicado')
+            ->orderByRaw('COALESCE(publicado_en, created_at) DESC')->orderByDesc('id')->limit(3)
+            ->get(['id', 'titulo', 'descripcion']);
+
+        return $avisos->map(fn (Evento $aviso) => [
+            'url_token' => OpaqueUrlToken::for('evento', $aviso->id),
+            'titulo' => $aviso->titulo,
+            'resumen' => Str::limit(Str::squish($aviso->descripcion ?? ''), 140),
+        ])->all();
+    }
+
+    public function upcoming(User $user): array
+    {
+        $now = now(tenant()->zonaHorariaInstitucional());
+        $today = $now->toDateString();
+        $events = $this->visible($user)
+            ->where('estado', 'publicado')
+            ->where(fn ($dates) => $dates->where('fecha', '>', $today)
+                ->orWhere(fn ($day) => $day->where('fecha', $today)
+                    ->where(fn ($time) => $time->whereNull('hora_inicio')
+                        ->orWhere('hora_inicio', '>=', $now->toTimeString()))))
+            ->orderBy('fecha')->orderByRaw('CASE WHEN hora_inicio IS NULL THEN 0 ELSE 1 END')
+            ->orderBy('hora_inicio')->orderBy('id')->limit(3)
+            ->get(['id', 'titulo', 'fecha', 'hora_inicio', 'categoria']);
+
+        return $events->map(fn (Evento $event) => [
+            'url_token' => OpaqueUrlToken::for('evento', $event->id),
+            'titulo' => $event->titulo, 'fecha' => $event->fecha,
+            'hora_inicio' => $event->hora_inicio, 'categoria' => $event->categoria,
+        ])->all();
     }
 
     public function authorizeWrite(User $user, array $data, ?Evento $event = null): void

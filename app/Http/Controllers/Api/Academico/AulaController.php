@@ -43,17 +43,23 @@ final class AulaController extends Controller
 
     public function catalogo(Request $request): JsonResponse
     {
+        return response()->json(['data' => $this->catalogData($request)]);
+    }
+
+    public function catalogData(Request $request, bool $preview = false): array
+    {
         $this->plan->requireAula();
         $user = $request->user();
         $all = $user->can('aula.ver_todas');
         $assigned = $user->can('aula.ver_asignadas');
         $own = $user->can('aula.ver_propias');
         abort_unless($all || $assigned || $own, 403);
-        $years = AnoLectivo::orderByDesc('fecha_inicio')->get(['id', 'nombre', 'estado', 'acceso_estudiantil']);
-        $year = $request->filled('ano_token')
+        $years = AnoLectivo::query()->when($preview, fn ($q) => $q->orderByRaw("case when estado = 'en_curso' then 0 else 1 end")->limit(1))
+            ->orderByDesc('fecha_inicio')->get(['id', 'nombre', 'estado', 'acceso_estudiantil']);
+        $year = ! $preview && $request->filled('ano_token')
             ? Token::find('ano-lectivo', $request->query('ano_token'), AnoLectivo::query())
             : ($years->firstWhere('estado', 'en_curso') ?? $years->first());
-        abort_if($request->filled('ano_token') && ! $year, 404);
+        abort_if(! $preview && $request->filled('ano_token') && ! $year, 404);
         $own = $own && $year && ($year->acceso_estudiantil || $year->estaCerrado());
         $cards = collect();
         $groups = collect();
@@ -79,14 +85,14 @@ final class AulaController extends Controller
                     }
                 });
             }
-            $groupRows = $groupQuery->orderBy('gr.nombre')->orderBy('g.nombre')
+            $groupRows = $groupQuery->when($preview, fn ($q) => $q->limit(2))->orderBy('gr.nombre')->orderBy('g.nombre')
                 ->get(['g.id', 'g.nombre', 'gr.nombre as grado']);
             $groups = $groupRows->map(fn ($row) => [
                 'token' => Token::for('grupo', $row->id), 'nombre' => $row->nombre,
                 'grado' => $row->grado, 'etiqueta' => $row->grado.' / '.$row->nombre,
             ]);
             $requiresGroup = $all || $groupRows->count() > 1;
-            if ($request->filled('grupo_token')) {
+            if (! $preview && $request->filled('grupo_token')) {
                 $group = Token::find('grupo', $request->query('grupo_token'), Grupo::where('ano_lectivo_id', $year->id));
                 abort_unless($group && $groupRows->contains('id', $group->id), 404);
                 $selectedGroup = $group->id;
@@ -116,7 +122,7 @@ final class AulaController extends Controller
                 });
             }
             $rows = $query->select('g.id as grupo_id', 'g.nombre as grupo', 'm.id as materia_id', 'm.nombre as materia',
-                'a.id as aula_id', 'a.portada_token', 'd.name as docente')->distinct()->orderBy('m.nombre')->get();
+                'a.id as aula_id', 'a.portada_token', 'd.name as docente')->distinct()->orderBy('m.nombre')->when($preview, fn ($rows) => $rows->limit(4))->get();
             $groupLabel = $groups->firstWhere('token', Token::for('grupo', $selectedGroup))['etiqueta'] ?? null;
             $cards = $rows->map(fn ($row) => [
                 'aula_token' => Token::for('aula', $row->aula_id),
@@ -124,7 +130,7 @@ final class AulaController extends Controller
                 'materia_token' => Token::for('materia', $row->materia_id), 'materia' => $row->materia,
                 'docente' => $row->docente ?: 'Sin asignar', 'portada_token' => $row->portada_token,
             ]);
-            if ($own && ! $all) {
+            if (! $preview && $own && ! $all) {
                 $enrollmentId = DB::table('matriculas')->where('estudiante_id', $user->id)
                     ->where('ano_lectivo_id', $year->id)->where('grupo_id', $selectedGroup)
                     ->where('estado', 'activa')->value('id');
@@ -137,7 +143,12 @@ final class AulaController extends Controller
             }
         }
 
-        return response()->json(['data' => [
+        if ($preview) {
+            return ['aulas' => $cards->map(fn ($row) => array_intersect_key($row, array_flip(['aula_token', 'materia', 'grupo'])))->all(),
+                'elegir_grupo' => $requiresGroup && $groups->isNotEmpty()];
+        }
+
+        return [
             'anos' => $years->map(fn ($item) => ['token' => Token::for('ano-lectivo', $item->id), 'nombre' => $item->nombre, 'estado' => $item->estado]),
             'ano_token' => $year ? Token::for('ano-lectivo', $year->id) : null,
             'grupos' => $groups, 'aulas' => $cards, 'requiere_grupo' => $requiresGroup,
@@ -146,7 +157,7 @@ final class AulaController extends Controller
             'puede_configurar' => $user->hasRole('rector') && $user->can('aula.configurar'),
             'tiene_entregas_anteriores' => $own && $year
                 && $this->access->previousSubmissions($user)->where('m.ano_lectivo_id', $year->id)->exists(),
-        ]]);
+        ];
     }
 
     public function historialEntregas(Request $request): JsonResponse

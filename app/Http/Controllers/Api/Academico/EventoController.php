@@ -26,6 +26,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class EventoController extends Controller
@@ -98,6 +99,19 @@ class EventoController extends Controller
         });
 
         return response()->json(['data' => $data]);
+    }
+
+    public function avisosInstitucionales(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_if($user->role === 'estudiante' || $user->hasRole('estudiante'), 403);
+
+        return response()->json(['data' => $this->access->notices($user)]);
+    }
+
+    public function proximos(Request $request): JsonResponse
+    {
+        return response()->json(['data' => $this->access->upcoming($request->user())]);
     }
 
     public function index(Request $request): JsonResponse

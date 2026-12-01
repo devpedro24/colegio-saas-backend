@@ -87,6 +87,7 @@ foreach (config('tenancy.central_domains') as $centralDomain) {
 
             // Panel del superadministrador (solo plataforma).
             Route::middleware('platform')->group(function () {
+                Route::get('/platform/dashboard/resumen', [\App\Http\Controllers\Api\DashboardController::class, 'platform']);
                 Route::get('/platform/contact-setting', [ContactSettingController::class, 'show']);
                 Route::put('/platform/contact-setting', [ContactSettingController::class, 'update']);
                 Route::prefix('platform')->group(base_path('routes/work_drafts.php'));

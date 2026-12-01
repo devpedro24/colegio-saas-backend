@@ -126,6 +126,82 @@ final class AsistenciaController extends Controller
         return response()->json(['data' => $this->presentPolicy($result)]);
     }
 
+    public function tendencia(Request $request): JsonResponse
+    {
+        $this->plan();
+        $actor = $request->user();
+        $today = CarbonImmutable::now(tenant()->zonaHorariaInstitucional())->startOfDay();
+        $scope = $this->trendScope($actor);
+        abort_if($scope === null, 403);
+        $date = $request->validate(['fecha' => ['sometimes', 'required', 'date_format:Y-m-d',
+            'before_or_equal:'.$today->toDateString()]])['fecha'] ?? null;
+        return response()->json(['data' => $this->trendData($actor, $scope, $today, $date)])->header('Cache-Control', 'no-store, private');
+    }
+
+    public function weeklyTrend(User $actor, CarbonImmutable $today): ?array
+    {
+        $scope = $this->trendScope($actor);
+
+        return $scope === null ? null : $this->trendData($actor, $scope, $today);
+    }
+
+    private function trendScope(User $actor): ?string
+    {
+        if ($actor->role === 'estudiante' || $actor->hasRole('estudiante')) {
+            return $actor->canAny(['asistencia.consultar_propia', 'asistencia.justificar_propia']) ? 'estudiante' : null;
+        }
+        if ($this->broad($actor)) {
+            return 'colegio';
+        }
+
+        return $actor->can('asistencia.registrar_clases') ? 'asignaciones' : null;
+    }
+
+    private function trendData(User $actor, string $scope, CarbonImmutable $today, ?string $date = null): array
+    {
+        $monday = $today->startOfWeek(CarbonImmutable::MONDAY);
+        $previous = $monday->subWeek();
+        $marks = DB::table('asistencia_clases as c')
+            ->join('asistencia_marcas as m', 'm.asistencia_clase_id', '=', 'c.id')
+            ->whereIn('m.estado', ['presente', 'tarde', 'ausente', 'justificada']);
+        if ($scope === 'estudiante') {
+            $marks->whereIn('m.matricula_id', Matricula::conAccesoEstudiantil()->where('estudiante_id', $actor->id)->select('id'));
+        } elseif ($scope === 'asignaciones') {
+            $marks->whereIn('c.asignacion_id', AsignacionDocente::where('docente_id', $actor->id)->select('id'));
+        }
+
+        $marks->whereBetween('c.fecha', [$date ?? $previous->toDateString(), $date ?? $today->toDateString()]);
+
+        // Una tardanza justificada sigue siendo asistencia física a esa franja.
+        $counts = $marks->select('c.fecha')->selectRaw("count(*) as registradas,
+            sum(case when m.estado in ('presente', 'tarde') or (m.estado = 'justificada' and exists (
+                select 1 from asistencia_solicitud_marcas detalle
+                join asistencia_solicitudes solicitud on solicitud.id = detalle.solicitud_id
+                where detalle.asistencia_marca_id = m.id and detalle.estado_anterior = 'tarde'
+                    and solicitud.estado = 'aprobada'
+            )) then 1 else 0 end) as presentes")->groupBy('c.fecha')->get()->keyBy('fecha');
+        $daySummary = static function (string $date) use ($counts): array {
+            $row = $counts->get($date);
+
+            return ['fecha' => $date, 'registradas' => (int) ($row->registradas ?? 0),
+                'presentes' => (int) ($row->presentes ?? 0)];
+        };
+        $data = ['ambito' => $scope, 'hoy' => $today->toDateString()];
+        if ($date !== null) {
+            $data['dia'] = $daySummary($date);
+        } else {
+            foreach ([$monday, $previous] as $start) {
+                $days = [];
+                for ($offset = 0; $offset < 7; $offset++) {
+                    $days[] = $daySummary($start->addDays($offset)->toDateString());
+                }
+                $data['semanas'][] = $days;
+            }
+        }
+
+        return $data;
+    }
+
     public function index(Request $request): JsonResponse
     {
         $this->plan();

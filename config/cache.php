@@ -47,6 +47,14 @@ return [
             'lock_table' => env('DB_CACHE_LOCK_TABLE'),
         ],
 
+        // Revisions must be reachable even when a write affects another school.
+        'dashboard' => [
+            'driver' => 'database',
+            'connection' => env('DB_CACHE_CONNECTION', env('DB_CONNECTION', 'sqlite')),
+            'table' => env('DB_CACHE_TABLE', 'cache'),
+            'prefix' => env('CACHE_PREFIX', 'school').'_dashboard_',
+        ],
+
         // All tenants authenticating with the same SMTP account share one budget.
         'school_mail' => [
             'driver' => 'database',
