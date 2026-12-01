@@ -300,6 +300,97 @@ trait EnrollmentTrajectoryTests
         $this->withToken($student->createToken('test')->plainTextToken)->get($file.'/soportes/'.$attachment, $headers)->assertForbidden();
     }
 
+    public function test_study_certificate_preserves_anas_confirmed_placement_and_archived_pdf(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-19 11:00', 'America/Bogota'));
+        $roster = $this->base.'/matriculas';
+        $this->withToken($this->staffToken)->getJson($roster)->assertOk();
+        Storage::fake('tenant');
+        $year = AnoLectivo::firstOrFail();
+        $first = Grado::firstOrFail();
+        $createGroup = fn ($name) => Grupo::create(['ano_lectivo_id' => $year->id, 'grado_id' => $first->id, 'nombre' => $name, 'estado' => 'activo']);
+        $origin = $createGroup('A');
+        $target = $createGroup('B');
+        $ana = User::create(['name' => 'Ana Pruebas', 'email' => 'ana.constancia@example.test', 'role' => 'estudiante',
+            'password' => 'Testing123!', 'status' => 'active']);
+        $enroll = fn ($student) => Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $origin->id,
+            'ano_lectivo_id' => $year->id, 'estado' => 'activa']);
+        \Illuminate\Support\Facades\Queue::fake();
+        $ana->assignRole('estudiante');
+        $application = $this->validatedApplicant(\App\Models\Ingreso\Campana::sole(), $first, 'Ana');
+        $application->update(['estado' => 'aprobada', 'grado_aprobado_id' => $first->id, 'estudiante_id' => $ana->id, 'pin_manual' => false]);
+        $applicationToken = OpaqueUrlToken::for('ingreso-solicitud', $application->id);
+        $this->getJson($roster)->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson($roster.'/'.$applicationToken.'/constancias-estudio', ['version' => 0])->assertNotFound();
+        $this->postJson($this->base.'/ingreso/campanas/'.$this->campaign.'/distribuir', ['confirmar' => true,
+            'asignaciones' => [['solicitud_token' => $applicationToken, 'grupo_token' => OpaqueUrlToken::for('grupo', $origin->id)]]])->assertOk();
+        $matricula = Matricula::findOrFail($application->fresh()->matricula_id);
+        $url = $roster.'/'.OpaqueUrlToken::for('matricula', $matricula->id);
+        $issue = $url.'/constancias-estudio';
+        $reader = $this->enrollmentOperator('Archivo', 'academico.matriculas.gestionar');
+        app('auth')->forgetGuards();
+        $this->withToken($reader->createToken('test')->plainTextToken);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.constancias_estudio', null);
+        $this->postJson($issue, ['version' => 0])->assertForbidden();
+        app('auth')->forgetGuards();
+        $this->withToken($this->staffToken);
+        $this->postJson($roster.'/1/constancias-estudio', ['version' => 0])->assertNotFound();
+        $this->postJson($issue, [])->assertUnprocessable()->assertJsonValidationErrors('version');
+        $matricula->update(['estado' => 'retirada']);
+        $this->postJson($issue, ['version' => 0])->assertUnprocessable();
+        $matricula->update(['estado' => 'activa']);
+        $before = $this->getJson($url)->assertOk()->assertJsonPath('data.constancias_estudio.puede_emitir', true)->json('data.constancias_estudio');
+        $this->postJson($issue, ['version' => 0])->assertNoContent();
+        $this->postJson($issue, ['version' => 0])->assertNoContent();
+        $record = $this->getJson($url)->assertOk()->assertJsonPath('data.constancias_estudio.puede_emitir', false)
+            ->assertJsonCount(1, 'data.constancias_estudio.emitidas')->json('data.constancias_estudio.emitidas.0');
+        $this->assertEqualsCanonicalizing(['numero', 'token', 'grado', 'grupo', 'fecha_expedicion', 'firmante'], array_keys($record));
+        $download = $issue.'/'.$record['token'].'/pdf';
+        $original = $this->get($download)->assertOk()->assertDownload('constancia-CE-000001.pdf')->getContent();
+        $this->assertStringStartsWith('%PDF-', $original);
+        $other = $enroll(User::create(['name' => 'Otro estudiante', 'email' => 'otro.constancia@example.test',
+            'role' => 'estudiante', 'password' => 'Testing123!', 'status' => 'active']));
+        $this->get($roster.'/'.OpaqueUrlToken::for('matricula', $other->id).'/constancias-estudio/'.$record['token'].'/pdf')->assertNotFound();
+        $this->get($issue.'/1/pdf')->assertNotFound();
+        app('auth')->forgetGuards();
+        $this->withToken($reader->createToken('test')->plainTextToken)->get($download)->assertForbidden();
+        app('auth')->forgetGuards();
+        $this->withToken($this->staffToken);
+        $this->postJson($url.'/correcciones', ['grupo_token' => OpaqueUrlToken::for('grupo', $target->id), 'version' => 0,
+            'fecha_efectiva' => '2027-02-19', 'motivo' => 'El colegio confirma el traslado de Ana a Primero B.'])->assertNoContent();
+        $this->postJson($issue, ['version' => 0])->assertConflict();
+        $this->postJson($issue, ['version' => 1])->assertNoContent();
+        $rows = $this->getJson($url)->assertOk()->assertJsonCount(2, 'data.constancias_estudio.emitidas')->json('data.constancias_estudio.emitidas');
+        $this->assertSame(['B', 'A'], array_column($rows, 'grupo'));
+        $current = $this->get($issue.'/'.$rows[0]['token'].'/pdf')->assertDownload('constancia-CE-000002.pdf')->getContent();
+        $this->assertNotSame($current, $original);
+        $year->update(['estado' => 'cerrado']);
+        $this->postJson($issue, ['version' => 1])->assertUnprocessable();
+        $this->assertSame($original, $this->get($download)->assertOk()->getContent());
+        $this->assertSame(2, DB::table('audit_logs')->where('recurso', 'constancia_estudio')->where('accion', 'CREATE')->count());
+
+        $otherSchool = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otro-colegio',
+            'plan' => 'premium', 'rector_email' => 'rector@otro-colegio.test'])['tenant'];
+        $foreign = $otherSchool->run(fn () => OpaqueUrlToken::for('matricula', $matricula->id));
+        $this->get($roster.'/'.$foreign.'/constancias-estudio/'.$record['token'].'/pdf')->assertNotFound();
+        if ($binary = (new \Symfony\Component\Process\ExecutableFinder)->find('pdftotext')) {
+            app('auth')->forgetGuards();
+            $this->withoutHeader('Authorization');
+            foreach ([[$original, 'CE-000001', 'A'], [$current, 'CE-000002', 'B']] as [$pdf, $number, $group]) {
+                $text = (new \Symfony\Component\Process\Process([$binary, '-layout', '-enc', 'UTF-8', '-', '-']))->setInput($pdf)->mustRun()->getOutput();
+                foreach (['Constancia de estudio', 'Ana Pruebas', $number, '2027', 'Primero', $before['firmante']] as $value) {
+                    $this->assertStringContainsString($value, $text);
+                }
+                $this->assertMatchesRegularExpression('/Grupo\s+'.$group.'\b/', $text);
+                $this->assertSame(1, preg_match('/(?:[A-F0-9]{4}-){5}[A-F0-9]{4}/', $text, $match));
+                $this->postJson($this->base.'/constancias/verificar', ['codigo' => $match[0]])->assertOk()
+                    ->assertExactJson(['data' => ['numero' => $number, 'colegio' => 'Inscripciones', 'fecha_expedicion' => '2027-02-19']]);
+                $this->postJson('http://otro-colegio.localhost/api/constancias/verificar', ['codigo' => $match[0]],
+                    ['Origin' => 'http://otro-colegio.localhost'])->assertNotFound();
+            }
+        }
+    }
+
     public function test_early_promotion_requires_consent_recommendation_council_decision_and_preserves_first_grade_history(): void
     {
         $this->travelTo(\Illuminate\Support\Carbon::parse('2027-02-19 11:00', 'America/Bogota'));
@@ -515,21 +606,27 @@ trait EnrollmentTrajectoryTests
             ->assertJsonPath('data.trayectoria.promocion_anticipada.puede_recomendar', true);
     }
 
-    public function test_enrolled_student_can_change_grade_and_group_with_audited_dates_and_intact_academic_history(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    public function test_enrolled_student_can_change_grade_and_group_with_audited_dates_and_intact_academic_history(bool $sameGrade): void
     {
         $this->withToken($this->staffToken)->getJson($this->base.'/matriculas')->assertOk();
         $year = AnoLectivo::firstOrFail();
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2027-07-22 12:00', tenant()->zonaHorariaInstitucional()));
         $today = now(tenant()->zonaHorariaInstitucional())->startOfDay();
         $oldDay = $today->copy()->subWeeks(2);
         $moveDay = $today->copy()->subWeek()->toDateString();
         $year->update(['fecha_inicio' => $oldDay->copy()->subWeek(), 'fecha_fin' => $today->copy()->addMonth()]);
         $rector = User::where('role', 'rector')->firstOrFail();
-        $student = User::create(['name' => 'Estudiante de prueba', 'email' => 'trayectoria@example.test',
+        $student = User::create(['name' => 'Ana', 'email' => 'trayectoria@example.test',
             'role' => 'estudiante', 'password' => 'Testing123!', 'status' => 'active']);
+        $student->assignRole('estudiante');
+        $year->forceFill(['acceso_estudiantil' => true])->save();
         $first = Grado::firstOrFail();
         $second = Grado::create(['ano_lectivo_id' => $year->id, 'nivel_id' => $first->nivel_id, 'nombre' => 'Segundo', 'estado' => 'activo']);
         $original = Grupo::create(['ano_lectivo_id' => $year->id, 'grado_id' => $first->id, 'nombre' => 'A', 'estado' => 'activo']);
-        $target = Grupo::create(['ano_lectivo_id' => $year->id, 'grado_id' => $second->id, 'nombre' => 'B', 'estado' => 'activo', 'cupo_maximo' => 0]);
+        $targetGrade = $sameGrade ? $first : $second;
+        $target = Grupo::create(['ano_lectivo_id' => $year->id, 'grado_id' => $targetGrade->id, 'nombre' => 'B', 'estado' => 'activo', 'cupo_maximo' => 0]);
         $parallel = Grupo::create(['ano_lectivo_id' => $year->id, 'grado_id' => $second->id, 'nombre' => 'C', 'estado' => 'activo']);
         $enrollment = Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $original->id, 'ano_lectivo_id' => $year->id, 'estado' => 'activa']);
         $enrollment->forceFill(['created_at' => $oldDay->copy()->subDay()])->save();
@@ -567,13 +664,37 @@ trait EnrollmentTrajectoryTests
         $target->update(['cupo_maximo' => 2]);
         $this->postJson($change, $data)->assertNoContent();
         $this->postJson($change, $data)->assertNoContent();
-        $response = $this->getJson($url)->assertOk()->assertJsonPath('data.grupo', 'Segundo / B')
+        $destination = $targetGrade->nombre.' / B';
+        $response = $this->getJson($url)->assertOk()->assertJsonPath('data.grupo', $destination)
             ->assertJsonPath('data.trayectoria.version', 1)->assertJsonPath('data.trayectoria.movimientos.0.origen', 'Primero / A')
             ->assertJsonPath('data.trayectoria.movimientos.0.motivo', $data['motivo'])
             ->assertJsonPath('data.trayectoria.movimientos.0.responsable', $rector->name);
         $this->assertStringNotContainsString('matricula_id', $response->getContent());
         $this->assertSame(1, DB::table('audit_logs')->where('recurso', 'matricula_trayectoria')->where('actor_id', $rector->id)
             ->where('motivo', $data['motivo'])->count());
+        $feed = $this->base.'/notification-updates';
+        app('auth')->forgetGuards();
+        $anaToken = $student->createToken('perfil')->plainTextToken;
+        $notice = $this->withToken($anaToken)->getJson($feed)->assertOk()->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.event', 'enrollment.group.changed')->assertJsonPath('data.0.resource_title', 'Primero / A')
+            ->assertJsonPath('data.0.subject', $destination)->assertJsonPath('data.0.effective_date', $moveDay)->json('data.0');
+        $this->assertMatchesRegularExpression('/^[a-zA-Z0-9_-]{24}$/D', $notice['token']);
+        $this->assertSame('/account/overview?movimiento='.$notice['token'], $notice['url']);
+        $detail = $feed.'/movimientos/'.$notice['token'];
+        $this->getJson($detail)->assertOk()->assertExactJson(['data' => ['origen' => 'Primero / A', 'destino' => $destination, 'fecha_efectiva' => $moveDay]]);
+        $this->getJson($feed.'/movimientos/1')->assertNotFound();
+        $year->forceFill(['acceso_estudiantil' => false])->save();
+        $this->getJson($detail)->assertNotFound();
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 0);
+        $year->forceFill(['acceso_estudiantil' => true])->save();
+        $peer = User::create(['name' => 'Otro estudiante', 'email' => 'otro.traslado@example.test',
+            'role' => 'estudiante', 'password' => 'Testing123!', 'status' => 'active']);
+        $peer->assignRole('estudiante');
+        app('auth')->forgetGuards();
+        $this->withToken($peer->createToken('perfil')->plainTextToken)->getJson($detail)->assertNotFound();
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 0);
+        app('auth')->forgetGuards();
+        $this->withToken($this->staffToken)->getJson($detail)->assertForbidden();
         $this->postJson($this->base.'/asistencias/solicitudes', ['matricula_token' => $token,
             'asignacion_token' => OpaqueUrlToken::for('asignacion-docente', $assignment->id),
             'marcas' => [['sesion_token' => OpaqueUrlToken::for('sesion-horario', $session->id), 'fecha' => $oldDay->toDateString()]],
@@ -597,5 +718,22 @@ trait EnrollmentTrajectoryTests
         $this->assertEquals($oldMarks, DB::table('asistencia_marcas')->where('matricula_id', $enrollment->id)->get());
         $year->update(['estado' => 'cerrado']);
         $this->postJson($change, [...$next, 'version' => 3])->assertUnprocessable();
+        if ($sameGrade) {
+            tenancy()->end();
+            $other = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otro-grupo',
+                'plan' => 'premium', 'rector_email' => 'rector@otro-grupo.test'])['tenant'];
+            $other->update(['status' => 'active']);
+            $otherSession = $other->run(function () {
+                $user = User::create(['name' => 'Ana', 'email' => 'trayectoria@example.test',
+                    'role' => 'estudiante', 'password' => 'Testing123!', 'status' => 'active']);
+                $user->assignRole('estudiante');
+                return $user->createToken('perfil')->plainTextToken;
+            });
+            app('auth')->forgetGuards();
+            $this->withHeader('Origin', 'http://otro-grupo.localhost')->withToken($otherSession);
+            $otherFeed = 'http://otro-grupo.localhost/api/notification-updates';
+            $this->getJson($otherFeed)->assertOk()->assertJsonPath('meta.total', 0);
+            $this->getJson($otherFeed.'/movimientos/'.$notice['token'])->assertNotFound();
+        }
     }
 }

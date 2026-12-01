@@ -21,12 +21,12 @@ DatabaseConfig::generateDatabaseNamesUsing(fn ($tenant) => $database.'_t_'.subst
 Queue::fake();
 
 $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
-$request = Request::create('http://inscripciones.localhost/api/ingreso/'.$input['path'], 'POST',
+$request = Request::create('http://inscripciones.localhost/api/'.$input['path'], 'POST',
     server: ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_ACCEPT_LANGUAGE' => 'es',
         'HTTP_ORIGIN' => 'http://inscripciones.localhost', 'HTTP_AUTHORIZATION' => 'Bearer '.$input['session']],
     content: json_encode($input['body'], JSON_THROW_ON_ERROR));
 $response = $kernel->handle($request);
-$body = json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR);
+$body = $response->getStatusCode() === 204 ? [] : json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR);
 $kernel->terminate($request, $response);
 echo json_encode(['status' => $response->getStatusCode(), 'message' => $body['message'] ?? null,
     'assignments' => $body['asignaciones'] ?? [], 'application' => $body['data']['url_token'] ?? null,

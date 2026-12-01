@@ -21,6 +21,7 @@ use App\Models\User;
 use App\Services\AcademicPromotionService;
 use App\Services\Ingreso\CertifiedExternalGrades;
 use App\Services\Ingreso\EntryAssessments;
+use App\Services\Ingreso\GradeSourceDecisions;
 use Illuminate\Support\Collection;
 use App\Support\OpaqueUrlToken;
 use App\Support\Storage\FileScanner;
@@ -31,6 +32,716 @@ use Illuminate\Support\Facades\Storage;
 
 trait CertifiedExternalGradeTests
 {
+    public static function recoveredMathOrigins(): array
+    {
+        return ['planilla del colegio' => [false], 'equivalencia certificada' => [true]];
+    }
+
+    public function test_anas_ordinary_activity_edit_still_requires_review_of_an_open_recovery(): void
+    {
+        [$year, $periods, $group, $math, , $enrollment] = $this->thirdPeriodEnrollment(Periodo::ESTADO_ABIERTO);
+        [, $rector, $assignment] = $this->configureMathGrades($year, $math, $group);
+        $activity = $this->localMathActivity($assignment, $periods[0]);
+        $mark = Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $activity->id, 'valor' => '2', 'updated_by' => $rector->id]);
+        $rector->givePermissionTo('notas.gestionar_nivelaciones');
+        $api = $this->base.'/evaluacion/recuperaciones';
+        $scope = ['matricula_token' => OpaqueUrlToken::for('matricula', $enrollment->id), 'asignacion_token' => OpaqueUrlToken::for('asignacion-docente', $assignment->id),
+            'periodo_token' => OpaqueUrlToken::for('periodo', $periods[0]->id)];
+        $attempt = $this->postJson($api.'?opaque=1', $scope)->assertCreated()->json('data.url_token');
+        $mark->update(['valor' => '2.5']);
+        $this->putJson($api.'/'.$attempt.'?opaque=1', ['version' => 1, 'nota_recuperacion' => '4', 'motivo' => 'Nota anterior.'])->assertConflict();
+        $this->postJson($api.'/'.$attempt.'/anular?opaque=1', ['version' => 1, 'motivo' => 'Revisar la nueva base.'])->assertOk();
+        $this->postJson($api.'?opaque=1', $scope)->assertCreated()->assertJsonPath('data.valor_original_exacto', '5/2');
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('recoveredMathOrigins')]
+    public function test_ana_rectifies_recovered_math_and_issues_one_effective_grade(bool $certified): void
+    {
+        [$year, $periods, $group, $math, $ana, $enrollment] = $this->thirdPeriodEnrollment(Periodo::ESTADO_ABIERTO);
+        [$scale, $rector, $assignment] = $this->configureMathGrades($year, $math, $group);
+        $scale->update(['desempenos' => [['nombre' => 'Bajo', 'desde' => '0.0', 'hasta' => '2.9'],
+            ['nombre' => 'Alcanzado', 'desde' => '3.0', 'hasta' => '5.0']]]);
+        $rector->givePermissionTo(['notas.gestionar_nivelaciones', EntryAssessments::REGISTER, EntryAssessments::RECTIFY,
+            'boletines.observaciones.gestionar', 'boletines.emisiones.preparar', 'boletines.emisiones.ver', 'boletines.emisiones.publicar']);
+        $student = OpaqueUrlToken::for('matricula', $enrollment->id);
+        $period = $periods[0];
+        $term = OpaqueUrlToken::for('periodo', $period->id);
+        $subject = OpaqueUrlToken::for('materia', $math->id);
+        $assigned = OpaqueUrlToken::for('asignacion-docente', $assignment->id);
+        $record = $this->base.'/matriculas/'.$student;
+        $certificates = $record.'/definitivas-externas';
+        $activity = $this->localMathActivity($assignment, $period);
+        $this->assertStringContainsString('Ana', $ana->name);
+        if ($certified) {
+            $this->post($certificates, ['fecha_ingreso' => $periods[2]->fecha_inicio->toDateString(), 'colegio_origen' => 'Colegio A',
+                'grado_origen' => 'Primero', 'escala_origen' => '0 a 5',
+                'certificado' => UploadedFile::fake()->createWithContent('notas.pdf', "%PDF-1.4\n% Matemáticas\n%%EOF"),
+                'resultados' => [['materia_origen' => 'Matemáticas', 'periodo_origen' => 'Primero', 'valor_original' => '2,0',
+                    'desde' => $period->fecha_inicio->toDateString(), 'hasta' => $period->fecha_fin->toDateString()]]],
+                ['Accept' => 'application/json'])->assertNoContent();
+            $details = $this->getJson($certificates)->assertOk()->json();
+            $result = $certificates.'/'.$details['certificados'][0]['resultados'][0]['token'];
+            $this->postJson($result.'/aprobar', ['materia_token' => $subject, 'periodo_token' => $term, 'valor' => '2',
+                'version_escala' => $details['escala']['version'], 'criterio' => 'Misma escala.'])->assertNoContent();
+        } else {
+            Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $activity->id, 'valor' => '2', 'updated_by' => $rector->id]);
+        }
+        $recoveries = $this->base.'/evaluacion/recuperaciones';
+        $scope = ['matricula_token' => $student, 'asignacion_token' => $assigned, 'periodo_token' => $term];
+        $attempt = $this->postJson($recoveries.'?opaque=1', $scope)->assertCreated()->json('data.url_token');
+        $this->putJson($recoveries.'/'.$attempt.'?opaque=1', ['version' => 1, 'nota_recuperacion' => '4', 'motivo' => 'Evaluación de recuperación.'])
+            ->assertOk()->assertJsonPath('data.estado', 'aprobada');
+        if ($certified) {
+            // Simulate a recovery from before explicit source tracking.
+            DB::table('recuperaciones_academicas')->where('matricula_id', $enrollment->id)->update(['fuente_origen' => null]);
+        }
+        $selection = ['contexto' => 'periodo', 'periodo_token' => $term];
+        $this->putJson($this->base.'/boletines/observaciones/'.$student, [...$selection, 'version' => 0,
+            'contenido' => 'Seguimiento de Matemáticas.'])->assertOk();
+        $period->update(['estado' => Periodo::ESTADO_CERRADO]);
+        $template = $this->postJson($this->base.'/boletines/predefinidos/periodo-numerico', ['accent' => '#183C67', 'size' => 12])->assertCreated()->json('data.token');
+        $archive = $this->base.'/boletines/emisiones/';
+        $emit = function () use ($archive, $student, $selection, $template) {
+            $response = $this->postJson($archive.$student.'/emitir', [...$selection, 'plantilla_token' => $template]);
+            $this->assertSame(200, $response->status(), (string) $response->json('message'));
+            return $response;
+        };
+        $pdf = fn ($token) => $this->get($archive.'documentos/'.$token.'/pdf')->assertOk()->getContent();
+        $first = $emit()->json('data.token');
+        $this->postJson($archive.'documentos/'.$first.'/publicar')->assertOk();
+        $priorPdf = $pdf($first);
+        $this->assertSame('4.0', BoletinEmision::sole()->snapshot['asignaturas'][0]['resultado']['display_value']);
+        $reason = 'El acta de revisión fija la definitiva de Matemáticas en 3,5.';
+        if ($certified) {
+            $correct = fn () => $this->post($result.'/rectificaciones', ['version' => 0, 'valor' => '3.5', 'motivo' => $reason,
+                'soporte' => UploadedFile::fake()->createWithContent('acta.pdf', "%PDF-1.4\n% Acta\n%%EOF")], ['Accept' => 'application/json']);
+        } else {
+            $grants = $record.'/autorizaciones-cierre';
+            $grant = $this->authorizeMathGrade($grants, $term, $math, $rector, $reason, 'acta.pdf');
+            $emit()->assertJsonPath('data.token', $first);
+            $version = $this->getJson($grants)->assertOk()->json('escala.version');
+            $correct = fn () => $this->postJson($grants.'/'.$grant.'/registrar', ['valor' => '3.5', 'version_escala' => $version]);
+        }
+        $correct()->assertNoContent();
+        $correct()->assertNoContent();
+        $this->getJson($recoveries.'?opaque=1&matricula_token='.$student)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.estado', 'sustituida')->assertJsonPath('data.0.rectificacion.estado_anterior', 'aprobada')
+            ->assertJsonPath('data.0.rectificacion.motivo', $reason)->assertJsonPath('data.0.can_record', false)
+            ->assertJsonPath('data.0.valor_original_exacto', '2')->assertJsonPath('data.0.valor_efectivo_exacto', '4');
+        $this->getJson($this->base.'/evaluacion/planillas/'.$assigned.'/'.$term)->assertOk()
+            ->assertJsonCount(1, 'data.resultados')->assertJsonPath('data.resultados.0.display_value', '3.5');
+        $this->getJson($this->base.'/evaluacion/boletines/'.$student)->assertOk()->assertJsonCount(1, 'data.asignaturas')
+            ->assertJsonPath('data.asignaturas.0.periodos.0.display_value', '3.5');
+        $second = $emit()->assertJsonPath('data.revision', 2)->assertJsonPath('data.rectificacion.boletin_anterior_token', $first)
+            ->assertJsonCount(1, 'data.rectificacion.cambios')->assertJsonPath('data.rectificacion.cambios.0.anterior', '4.0')
+            ->assertJsonPath('data.rectificacion.cambios.0.vigente', '3.5')->json('data.token');
+        $emit()->assertJsonPath('data.token', $second);
+        $this->assertSame(2, BoletinEmision::count());
+        $this->assertSame($priorPdf, $pdf($first));
+        $revisedPdf = $pdf($second);
+        $this->assertNotSame($priorPdf, $revisedPdf);
+        if ($reader = (new \Symfony\Component\Process\ExecutableFinder)->find('pdftotext')) {
+            $read = fn ($bytes) => (new \Symfony\Component\Process\Process([$reader, '-layout', '-enc', 'UTF-8', '-', '-']))
+                ->setInput($bytes)->mustRun()->getOutput();
+            $this->assertMatchesRegularExpression('/Matemáticas\h+4[.,]0\b/u', $read($priorPdf));
+            $this->assertMatchesRegularExpression('/Matemáticas\h+3[.,]5\b/u', $read($revisedPdf));
+        }
+        $catalog = $this->getJson($this->base.'/evaluacion/catalogo?vista=boletines&opaque=1')->assertOk()->json('data.matriculas');
+        $entry = collect($catalog)->firstWhere('url_token', $student);
+        $this->assertTrue($entry['tiene_historial_recuperaciones']);
+        $this->assertFalse($entry['tiene_resultados_reprobados']);
+        $this->assertSame(Periodo::ESTADO_CERRADO, $period->fresh()->estado);
+        $this->assertSame($certified ? 0 : 1, Calificacion::where('matricula_id', $enrollment->id)->count());
+        if ($certified) {
+            // A later failing correction can start a distinct attempt if the school opens the term.
+            $this->post($result.'/rectificaciones', ['version' => 1, 'valor' => '2.5', 'motivo' => 'Nueva revisión del certificado.',
+                'soporte' => UploadedFile::fake()->createWithContent('revision.pdf', "%PDF-1.4\n% Revisión\n%%EOF")],
+                ['Accept' => 'application/json'])->assertNoContent();
+            $this->postJson($recoveries.'?opaque=1', $scope)->assertUnprocessable();
+            $period->update(['estado' => Periodo::ESTADO_ABIERTO]);
+            $next = $this->postJson($recoveries.'?opaque=1', $scope)->assertCreated()->json('data.url_token');
+            $this->assertNotSame($attempt, $next);
+            $this->putJson($recoveries.'/'.$attempt.'?opaque=1', ['version' => 3, 'nota_recuperacion' => '4.5', 'motivo' => 'Intento anterior.'])
+                ->assertUnprocessable();
+            $this->putJson($recoveries.'/'.$next.'?opaque=1', ['version' => 1, 'nota_recuperacion' => '3.8', 'motivo' => 'Segundo refuerzo.'])->assertOk();
+            $this->getJson($recoveries.'?opaque=1&matricula_token='.$student)->assertOk()->assertJsonCount(2, 'data')
+                ->assertJsonPath('data.0.estado', 'sustituida')->assertJsonPath('data.0.valor_efectivo_exacto', '4')
+                ->assertJsonPath('data.1.estado', 'aprobada');
+            $this->getJson($this->base.'/evaluacion/boletines/'.$student)->assertOk()->assertJsonCount(1, 'data.asignaturas')
+                ->assertJsonPath('data.asignaturas.0.periodos.0.display_value', '3.8');
+            $this->assertSame($revisedPdf, $pdf($second));
+        }
+    }
+
+    public function test_ana_recognizes_one_science_area_in_biology_and_chemistry_with_independent_approvals(): void
+    {
+        $other = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otro-area',
+            'plan' => 'premium', 'rector_email' => 'rector@otro-area.test'])['tenant'];
+        $foreign = $other->run(fn () => OpaqueUrlToken::for('matricula', 1));
+        [$year, $periods, $group, $biology, $ana, $enrollment] = $this->thirdPeriodEnrollment();
+        $biology->update(['nombre' => 'Biología']);
+        [, $rector, $bioAssignment] = $this->configureMathGrades($year, $biology, $group);
+        $chemistry = Materia::create(['ano_lectivo_id' => $year->id, 'nombre' => 'Química', 'intensidad_horaria' => 2, 'estado' => 'activo']);
+        DB::table('materias_curriculares')->insert(['ano_lectivo_id' => $year->id, 'grado_id' => $group->grado_id, 'materia_id' => $chemistry->id]);
+        $teacher = User::create(['name' => 'Docente de Química', 'email' => 'quimica@example.test', 'role' => 'docente',
+            'status' => 'active', 'password' => 'Testing123!']);
+        $teacher->assignRole('docente');
+        $chemAssignment = AsignacionDocente::create(['ano_lectivo_id' => $year->id, 'grupo_id' => $group->id,
+            'materia_id' => $chemistry->id, 'docente_id' => $teacher->id]);
+        $record = $this->base.'/matriculas/'.OpaqueUrlToken::for('matricula', $enrollment->id);
+        $staff = $record.'/definitivas-externas';
+        $period = OpaqueUrlToken::for('periodo', $periods[0]->id);
+        $bio = OpaqueUrlToken::for('materia', $biology->id);
+        $chem = OpaqueUrlToken::for('materia', $chemistry->id);
+        $own = $record.'/docencia/'.OpaqueUrlToken::for('asignacion-docente', $chemAssignment->id).'/definitivas-externas';
+        $this->post($staff, ['fecha_ingreso' => $periods[2]->fecha_inicio->toDateString(), 'colegio_origen' => 'Colegio A',
+            'grado_origen' => 'Primero', 'escala_origen' => '0 a 100',
+            'certificado' => UploadedFile::fake()->createWithContent('ciencias.pdf', "%PDF-1.4\n% Ciencias Naturales\n%%EOF"),
+            'resultados' => [['materia_origen' => 'Ciencias Naturales', 'periodo_origen' => 'Primero', 'valor_original' => '80',
+                'desde' => $periods[0]->fecha_inicio->toDateString(), 'hasta' => $periods[0]->fecha_fin->toDateString()]]],
+            ['Accept' => 'application/json'])->assertNoContent();
+        $initial = $this->getJson($staff)->assertOk()->json();
+        $root = $initial['certificados'][0]['resultados'][0]['token'];
+        $url = $staff.'/'.$root.'/distribucion';
+        $map = ['materias' => [$bio, $chem], 'periodo_token' => $period];
+        $switch = function (string $token) { app('auth')->forgetGuards(); $this->withToken($token); };
+        $teacherToken = $teacher->createToken('test')->plainTextToken;
+        $switch($teacherToken);
+        $this->postJson($url, $map)->assertForbidden();
+        $switch($this->staffToken);
+        $this->postJson($url, [...$map, 'materias' => [$bio, $bio]])->assertUnprocessable();
+        $this->postJson($url, [...$map, 'materias' => [$bio, '1']])->assertUnprocessable();
+        $this->postJson($url, [...$map, 'materias' => [$bio, str_repeat('Q', 24)]])->assertNotFound();
+        $this->postJson($this->base.'/matriculas/'.$foreign.'/definitivas-externas/'.$root.'/distribucion', $map)->assertNotFound();
+        $this->postJson($staff.'/1/distribucion', $map)->assertNotFound();
+        $this->postJson($url, [...$map, 'periodo_token' => OpaqueUrlToken::for('periodo', $periods[2]->id)])->assertUnprocessable();
+        $this->postJson($url, $map)->assertNoContent();
+        $this->postJson($url, [...$map, 'materias' => [$chem, $bio]])->assertNoContent();
+        $items = collect($this->getJson($staff)->assertOk()->assertJsonCount(1, 'certificados')
+            ->assertJsonCount(2, 'certificados.0.resultados')->json('certificados.0.resultados'))->keyBy('materia_token');
+        $this->assertSame($items[$bio]['area_token'], $items[$chem]['area_token']);
+        $this->assertNotNull($items[$bio]['area_token']);
+        $this->assertDoesNotMatchRegularExpression('/"(?:id|[a-z_]+_id)"\s*:/', $items->toJson());
+        $this->assertSame(['Ciencias Naturales'], $items->pluck('materia_origen')->unique()->values()->all());
+        $grades = fn () => \App\Services\RecognizedPeriodGrades::approved([$enrollment->id], null, $periods[0]->id);
+        $this->assertSame(0, $grades()->count());
+        $payload = ['materia_token' => $bio, 'periodo_token' => $period, 'valor' => '4', 'criterio' => '80/100 en Ciencias Naturales.',
+            'version_escala' => $initial['escala']['version']];
+        $bioApproval = $staff.'/'.$root.'/aprobar';
+        $this->postJson($bioApproval, [...$payload, 'materia_token' => $chem])->assertConflict();
+        $this->postJson($bioApproval, $payload)->assertNoContent();
+        $this->postJson($bioApproval, $payload)->assertNoContent();
+        $this->assertSame([$biology->id], $grades()->pluck('materia_id')->all());
+        $year->forceFill(['acceso_estudiantil' => true])->save();
+        $summary = \App\Services\RecognizedPeriodGrades::studentSummary($ana)->keyBy('materia');
+        $this->assertSame('4.0', $summary['Biología']['nota']);
+        $this->assertSame('pendiente_equivalencia', $summary['Química']['origen']);
+        $this->assertNull($summary['Química']['nota']);
+        $switch($teacherToken);
+        $this->getJson($own)->assertOk()->assertJsonCount(1, 'certificados.0.resultados')
+            ->assertJsonPath('certificados.0.resultados.0.materia_destino', 'Química')
+            ->assertJsonPath('certificados.0.resultados.0.valor_original', '80')
+            ->assertJsonPath('certificados.0.resultados.0.decision', null);
+        $chemPayload = [...$payload, 'materia_token' => $chem, 'valor' => '3.8',
+            'criterio' => 'La rúbrica de Química reconoce 3,8 por los aprendizajes de laboratorio acreditados.'];
+        $this->postJson($own.'/'.$root.'/proponer', $chemPayload)->assertNotFound();
+        $chemResult = $items[$chem]['token'];
+        $this->postJson($own.'/'.$chemResult.'/proponer', $chemPayload)->assertNoContent();
+        $proposal = $this->getJson($own)->json('certificados.0.resultados.0.propuestas.0.token');
+        $switch($this->staffToken);
+        $this->assertSame(1, $grades()->count());
+        $approve = $staff.'/'.$chemResult.'/propuestas/'.$proposal;
+        $this->postJson($approve, ['decision' => 'aprobada'])->assertNoContent();
+        $this->postJson($approve, ['decision' => 'aprobada'])->assertNoContent();
+        $this->postJson($url, $map)->assertNoContent();
+        $this->assertSame(2, $grades()->count());
+        $this->assertCount(1, Storage::disk('tenant')->allFiles());
+        $this->assertSame(1, DB::table(CertifiedExternalGrades::RESULTS)->whereNotNull('valor_original')->count());
+        $this->assertSame(1, DB::table('audit_logs')->where('recurso', 'matricula_distribucion_area')->count());
+        $this->assertSame(2, DB::table('audit_logs')->where('recurso', 'matricula_equivalencia')->count());
+        foreach ([[$bioAssignment, '4'], [$chemAssignment, '3.8']] as [$assignment, $expected]) {
+            $this->getJson($this->base.'/evaluacion/planillas/'.OpaqueUrlToken::for('asignacion-docente', $assignment->id).'/'.$period)
+                ->assertOk()->assertJsonCount(1, 'data.resultados')->assertJsonPath('data.resultados.0.display_value', $expected);
+        }
+        $report = $this->getJson($this->base.'/evaluacion/boletines/'.OpaqueUrlToken::for('matricula', $enrollment->id))
+            ->assertOk()->assertJsonCount(2, 'data.asignaturas')->json('data.asignaturas');
+        $this->assertEqualsCanonicalizing(['Biología', 'Química'], array_column($report, 'nombre'));
+        foreach ($report as $subject) {
+            $this->assertSame($subject['nombre'] === 'Biología' ? '4' : '3.8', $subject['periodos'][0]['display_value']);
+        }
+        $this->assertSame(0, Calificacion::where('matricula_id', $enrollment->id)->count());
+
+        // A certificate already recognized in one subject keeps its original approval and token.
+        $second = OpaqueUrlToken::for('periodo', $periods[1]->id);
+        $this->post($staff, ['fecha_ingreso' => $periods[2]->fecha_inicio->toDateString(), 'colegio_origen' => 'Colegio A',
+            'grado_origen' => 'Primero', 'escala_origen' => '0 a 100',
+            'certificado' => UploadedFile::fake()->createWithContent('segundo.pdf', "%PDF-1.4\n% Segundo\n%%EOF"),
+            'resultados' => [['materia_origen' => 'Ciencias Naturales', 'periodo_origen' => 'Segundo', 'valor_original' => '90',
+                'desde' => $periods[1]->fecha_inicio->toDateString(), 'hasta' => $periods[1]->fecha_fin->toDateString()]]],
+            ['Accept' => 'application/json'])->assertNoContent();
+        $another = $this->getJson($staff)->assertOk()->json('certificados.0.resultados.0.token');
+        $next = $staff.'/'.$another;
+        $this->postJson($next.'/distribucion', $map)->assertConflict();
+        $this->getJson($staff)->assertOk()->assertJsonCount(1, 'certificados.0.resultados')->assertJsonPath('certificados.0.resultados.0.area_token', null);
+        $this->postJson($next.'/aprobar', [...$chemPayload, 'periodo_token' => $second, 'valor' => '4.5'])->assertNoContent();
+        $before = $this->getJson($staff)->assertOk()->json('certificados.0.resultados.0');
+        $this->postJson($next.'/distribucion', [...$map, 'periodo_token' => $second])->assertNoContent();
+        $secondResults = collect($this->getJson($staff)->assertOk()->json('certificados.0.resultados'))->keyBy('materia_token');
+        $this->assertSame($another, $secondResults[$chem]['token']);
+        $this->assertSame($before['decision'], $secondResults[$chem]['decision']);
+        $this->assertSame($before['aprobado_en'], $secondResults[$chem]['aprobado_en']);
+        $this->assertNull($secondResults[$bio]['decision']);
+    }
+
+    public static function biologyGradeSources(): array
+    {
+        return [
+            'solo certificado' => [false, null],
+            'planilla de Biología' => [true, null],
+            'planillas de Biología y Física' => [true, '3.6'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('biologyGradeSources')]
+    public function test_ana_receives_one_biology_notice_from_science_certificate_while_physics_remains_pending(bool $hasSchoolGrade, ?string $physicsSchoolGrade): void
+    {
+        [$year, $periods, $group, $biology, $ana, $enrollment] = $this->thirdPeriodEnrollment();
+        $biology->update(['nombre' => 'Biología']);
+        [, $rector, $assignment] = $this->configureMathGrades($year, $biology, $group);
+        if ($hasSchoolGrade) {
+            $activity = $this->localMathActivity($assignment, $periods[0]);
+            Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $activity->id,
+                'valor' => '3.2', 'updated_by' => $rector->id]);
+        }
+        $physics = Materia::create(['ano_lectivo_id' => $year->id, 'nombre' => 'Física', 'intensidad_horaria' => 2, 'estado' => 'activo']);
+        DB::table('materias_curriculares')->insert(['ano_lectivo_id' => $year->id, 'grado_id' => $group->grado_id, 'materia_id' => $physics->id]);
+        if ($physicsSchoolGrade !== null) {
+            $physicsAssignment = AsignacionDocente::create(['ano_lectivo_id' => $year->id, 'grupo_id' => $group->id,
+                'materia_id' => $physics->id, 'docente_id' => $rector->id]);
+            $physicsActivity = $this->localMathActivity($physicsAssignment, $periods[0]);
+            Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $physicsActivity->id,
+                'valor' => $physicsSchoolGrade, 'updated_by' => $rector->id]);
+        }
+        $year->forceFill(['acceso_estudiantil' => true])->save();
+        $ana->assignRole('estudiante');
+        $studentToken = $ana->createToken('mis-resultados')->plainTextToken;
+        $login = function (string $token) { app('auth')->forgetGuards(); $this->withToken($token); };
+        $path = $this->base.'/matriculas/'.OpaqueUrlToken::for('matricula', $enrollment->id).'/definitivas-externas';
+        $feed = $this->base.'/notification-updates';
+        $profile = $this->base.'/ingreso/mis-resultados';
+
+        $this->post($path, ['fecha_ingreso' => $periods[2]->fecha_inicio->toDateString(), 'colegio_origen' => 'Colegio A',
+            'grado_origen' => 'Primero', 'escala_origen' => '0 a 100',
+            'certificado' => UploadedFile::fake()->createWithContent('ciencias.pdf', "%PDF-1.4\n% Ciencias Naturales\n%%EOF"),
+            'resultados' => [['materia_origen' => 'Ciencias Naturales', 'periodo_origen' => 'Primero', 'valor_original' => '80',
+                'desde' => $periods[0]->fecha_inicio->toDateString(), 'hasta' => $periods[0]->fecha_fin->toDateString()]]],
+            ['Accept' => 'application/json'])->assertNoContent();
+        $form = $this->getJson($path)->assertOk()->json();
+        $root = $form['certificados'][0]['resultados'][0]['token'];
+        $bio = OpaqueUrlToken::for('materia', $biology->id);
+        $period = OpaqueUrlToken::for('periodo', $periods[0]->id);
+        // Physics keeps the original row. Biology has its own decision under the same certificate.
+        $physicsSubject = OpaqueUrlToken::for('materia', $physics->id);
+        $this->postJson($path.'/'.$root.'/distribucion', ['materias' => [$physicsSubject, $bio],
+            'periodo_token' => $period])->assertNoContent();
+        $results = collect($this->getJson($path)->assertOk()->json('certificados.0.resultados'));
+        $biologyToken = $results->sole('materia_token', $bio)['token'];
+        $this->assertNotSame($root, $biologyToken);
+        $approve = $path.'/'.$biologyToken.'/aprobar';
+        $decision = ['materia_token' => $bio, 'periodo_token' => $period, 'valor' => '4.0',
+            'version_escala' => $form['escala']['version'], 'criterio' => 'El colegio reconoce el resultado certificado en Biología.'];
+
+        $login($studentToken);
+        $this->postJson($approve, $decision)->assertForbidden();
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 0);
+        $before = collect($this->getJson($profile)->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('materia');
+        foreach (['Física', 'Biología'] as $subject) {
+            $this->assertSame(['Primero', 'pendiente', 'pendiente_equivalencia', null],
+                array_map(fn ($field) => $before[$subject][$field], ['periodo', 'estado', 'origen', 'nota']));
+        }
+        $login($this->staffToken);
+        $this->postJson($approve, $decision)->assertNoContent();
+        $this->postJson($approve, $decision)->assertNoContent();
+        $this->postJson($approve, [...$decision, 'valor' => '4.5'])->assertConflict();
+        $login($studentToken);
+        $notice = $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 1)->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.event', 'academic.certificate.recognized')->assertJsonPath('data.0.resource_title', 'Ciencias Naturales')
+            ->assertJsonPath('data.0.subject', 'Biología')->assertJsonPath('data.0.period', 'Primero')->json('data.0');
+        $after = collect($this->getJson($profile)->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('materia');
+        $expected = $hasSchoolGrade ? ['origen' => 'pendiente_eleccion'] : ['estado' => 'calculado', 'origen' => 'externa', 'nota' => '4.0'];
+        $this->assertSame([...$before['Biología'], ...$expected], $after['Biología']);
+        $this->assertSame('/account/overview?resultado='.$after['Biología']['token'], $notice['url']);
+        $this->assertSame($before['Física'], $after['Física']);
+
+        $rectify = $path.'/'.$biologyToken.'/rectificaciones';
+        $revision = ['version' => 0, 'valor' => '4.3', 'motivo' => 'Se revisó la equivalencia de Biología de primer periodo.'];
+        $postRevision = fn (string $url, array $fields, string $filename) => $this->post($url, [...$fields, 'soporte' =>
+            UploadedFile::fake()->createWithContent($filename, "%PDF-1.4\n% ".$fields['motivo']."\n%%EOF")],
+            ['Accept' => 'application/json']);
+        $send = fn (array $fields) => $postRevision($rectify, $fields, 'revision-biologia.pdf');
+        $send($revision)->assertForbidden();
+        $operator = $this->enrollmentOperator('Elena', 'academico.matriculas.gestionar');
+        $operator->givePermissionTo(CertifiedExternalGrades::RECTIFY);
+        $rectifierToken = $operator->createToken('rectificar')->plainTextToken;
+        $login($rectifierToken);
+        $this->postJson($rectify, $revision)->assertUnprocessable()->assertJsonValidationErrors('soporte');
+        $send([...$revision, 'valor' => '4.0'])->assertUnprocessable();
+        $send($revision)->assertNoContent();
+        $send($revision)->assertNoContent();
+        $send([...$revision, 'valor' => '4.6'])->assertConflict();
+        $file = collect($this->getJson($path)->assertOk()->json('certificados.0.resultados'))->sole('token', $biologyToken);
+        $this->assertCount(1, $file['rectificaciones']);
+        $change = $file['rectificaciones'][0];
+        $this->assertSame(['4', '4.3', $revision['motivo'], 'revision-biologia.pdf'],
+            [$change['anterior']['valor'], $change['nueva']['valor'], $change['motivo'], $change['archivo_nombre']]);
+        $login($studentToken);
+        $news = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 2)->assertJsonCount(2, 'data')->json('data'));
+        $this->assertSame($notice, $news->sole('event', 'academic.certificate.recognized'));
+        $corrected = $news->sole('event', 'academic.certificate.rectified');
+        $this->assertNotSame($notice['token'], $corrected['token']);
+        $this->assertSame(['Ciencias Naturales', 'Biología', 'Primero', $notice['url']],
+            [$corrected['resource_title'], $corrected['subject'], $corrected['period'], $corrected['url']]);
+        $current = collect($this->getJson($profile)->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('materia');
+        $this->assertSame([...$after['Biología'], 'nota' => $hasSchoolGrade ? null : '4.3'], $current['Biología']);
+        $this->assertSame($before['Física'], $current['Física']);
+
+        if ($hasSchoolGrade) {
+            $choose = $path.'/'.$biologyToken.'/eleccion';
+            $school = ['huella' => $file['eleccion']['huella'], 'version' => 0, 'fuente' => 'colegio',
+                'motivo' => 'Se mantiene la definitiva de la planilla de Biología.'];
+            $this->postJson($choose, $school)->assertForbidden();
+            $operatorToken = $operator->createToken('elegir')->plainTextToken;
+            $login($operatorToken);
+            $this->postJson($choose, $school)->assertForbidden();
+            $operator->givePermissionTo(GradeSourceDecisions::CHOOSE);
+            $login($operatorToken);
+            $this->postJson($choose, $school)->assertNoContent();
+            $login($studentToken);
+            $schoolResult = collect($this->getJson($profile)->assertOk()->json('data'))->sole('materia', 'Biología');
+            $this->assertSame(['3.2', 'colegio'], [$schoolResult['nota'], $schoolResult['fuente_elegida']]);
+            $previous = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 3)->json('data'))->keyBy('token');
+
+            $certificate = [...$school, 'version' => 1, 'fuente' => 'certificado', 'motivo' => 'El acta reconoce el 4,3 del certificado.'];
+            $backToSchool = [...$school, 'version' => 2, 'motivo' => 'Tras revisar la planilla, el colegio ratifica el 3,2 de Biología.'];
+            $history = ['colegio'];
+            foreach ([[$certificate, '4.3', 'externa'], [$backToSchool, '3.2', 'colegio']] as [$choice, $grade, $origin]) {
+                $login($operatorToken);
+                $this->postJson($choose, $choice)->assertNoContent();
+                $this->postJson($choose, $choice)->assertNoContent();
+                array_unshift($history, $choice['fuente']);
+                $record = collect($this->getJson($path)->assertOk()->json('certificados.0.resultados'))->sole('token', $biologyToken);
+                $this->assertSame($history, array_column($record['eleccion']['historial'], 'fuente'));
+                $this->assertSame(['3.2', '4.3', $choice['motivo']], [
+                    $record['eleccion']['colegio'], $record['eleccion']['certificado'], $record['eleccion']['historial'][0]['motivo']]);
+
+                $login($studentToken);
+                $updated = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', $previous->count() + 1)->json('data'))->keyBy('token');
+                $choiceNotice = $updated->diffKeys($previous)->sole();
+                $this->assertSame(['academic.grade.source.chosen', 'Biología', 'Primero', $notice['url']],
+                    [$choiceNotice['event'], $choiceNotice['subject'], $choiceNotice['period'], $choiceNotice['url']]);
+                $rows = collect($this->getJson($profile)->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('materia');
+                $this->assertSame([$grade, $choice['fuente'], $origin, $choiceNotice['url']],
+                    [$rows['Biología']['nota'], $rows['Biología']['fuente_elegida'], $rows['Biología']['origen'],
+                        '/account/overview?resultado='.$rows['Biología']['token']]);
+                $this->assertSame($before['Física'], $rows['Física']);
+                $previous = $updated;
+            }
+        }
+
+        $beforePhysics = collect($this->getJson($profile)->assertOk()->json('data'))->keyBy('materia');
+        $previousNotices = collect($this->getJson($feed)->assertOk()->json('data'))->keyBy('token');
+        $physicsToken = $results->sole('materia_token', $physicsSubject)['token'];
+        $approvePhysics = $path.'/'.$physicsToken.'/aprobar';
+        $physicsDecision = [...$decision, 'materia_token' => $physicsSubject, 'valor' => '4.0',
+            'criterio' => 'Se reconocen en Física los 80 de 100 del certificado de Ciencias Naturales.'];
+        $this->postJson($approvePhysics, $physicsDecision)->assertForbidden();
+        $login($this->staffToken);
+        $this->postJson($approvePhysics, $physicsDecision)->assertNoContent();
+        $this->postJson($approvePhysics, $physicsDecision)->assertNoContent();
+
+        $login($studentToken);
+        $notices = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', $previousNotices->count() + 1)->json('data'))->keyBy('token');
+        $physicsNotice = $notices->diffKeys($previousNotices)->sole();
+        $this->assertSame(['academic.certificate.recognized', 'Ciencias Naturales', 'Física', 'Primero',
+            '/account/overview?resultado='.$beforePhysics['Física']['token']], [
+            $physicsNotice['event'], $physicsNotice['resource_title'], $physicsNotice['subject'], $physicsNotice['period'], $physicsNotice['url']]);
+        $final = collect($this->getJson($profile)->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('materia');
+        $expectedPhysics = $physicsSchoolGrade === null ? ['estado' => 'calculado', 'origen' => 'externa', 'nota' => '4.0']
+            : ['estado' => 'pendiente', 'origen' => 'pendiente_eleccion', 'nota' => null];
+        $this->assertSame([...$before['Física'], ...$expectedPhysics], $final['Física']);
+        $this->assertSame($beforePhysics['Biología'], $final['Biología']);
+
+        $physicsRevision = ['version' => 0, 'valor' => '4.2', 'motivo' => 'El colegio de origen corrigió la nota de Física del primer periodo.'];
+        $rectifyPhysics = $path.'/'.$physicsToken.'/rectificaciones';
+        $login($rectifierToken);
+        $postRevision($rectifyPhysics, $physicsRevision, 'revision-fisica.pdf')->assertNoContent();
+        $postRevision($rectifyPhysics, $physicsRevision, 'revision-fisica.pdf')->assertNoContent();
+        $physicsFile = collect($this->getJson($path)->assertOk()->json('certificados.0.resultados'))->sole('token', $physicsToken);
+        $physicsChange = collect($physicsFile['rectificaciones'])->sole();
+        $this->assertSame(['4', '4.2', $physicsRevision['motivo'], 'revision-fisica.pdf'],
+            [$physicsChange['anterior']['valor'], $physicsChange['nueva']['valor'], $physicsChange['motivo'], $physicsChange['archivo_nombre']]);
+
+        $login($studentToken);
+        $afterRevision = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', $notices->count() + 1)->json('data'))->keyBy('token');
+        $revisionNotice = $afterRevision->diffKeys($notices)->sole();
+        $this->assertSame($physicsNotice, $afterRevision->get($physicsNotice['token']));
+        $this->assertSame(['academic.certificate.rectified', 'Ciencias Naturales', 'Física', 'Primero', $physicsNotice['url']],
+            [$revisionNotice['event'], $revisionNotice['resource_title'], $revisionNotice['subject'], $revisionNotice['period'], $revisionNotice['url']]);
+        $revised = collect($this->getJson($profile)->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('materia');
+        $this->assertSame([...$final['Física'], 'nota' => $physicsSchoolGrade === null ? '4.2' : null], $revised['Física']);
+        $this->assertSame($final['Biología'], $revised['Biología']);
+
+        if ($physicsSchoolGrade !== null) {
+            $choosePhysics = $path.'/'.$physicsToken.'/eleccion';
+            $comparison = $physicsFile['eleccion'];
+            $this->assertSame([$physicsSchoolGrade, '4.2'], [$comparison['colegio'], $comparison['certificado']]);
+            $beforeChoice = $afterRevision;
+            $history = [];
+            $choices = [
+                ['colegio', $physicsSchoolGrade, 'colegio', 'La primera revisión reconoce la definitiva de la planilla de Física.'],
+                ['certificado', '4.2', 'externa', 'Se verificó el 4,2 del certificado corregido para Física de primer periodo.'],
+                ['colegio', $physicsSchoolGrade, 'colegio', 'El consejo revisó la planilla de primer periodo y ratificó el 3,6.'],
+            ];
+            foreach ($choices as [$source, $grade, $origin, $reason]) {
+                $login($rectifierToken);
+                $choice = ['huella' => $comparison['huella'], 'version' => $comparison['version'], 'fuente' => $source, 'motivo' => $reason];
+                $this->postJson($choosePhysics, $choice)->assertNoContent();
+                $this->postJson($choosePhysics, $choice)->assertNoContent();
+                $physicsRecord = collect($this->getJson($path)->assertOk()->json('certificados.0.resultados'))->sole('token', $physicsToken);
+                $comparison = $physicsRecord['eleccion'];
+                array_unshift($history, $source);
+                $this->assertSame($history, array_column($comparison['historial'], 'fuente'));
+                $this->assertSame($reason, $comparison['historial'][0]['motivo']);
+
+                $login($studentToken);
+                $updates = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', $beforeChoice->count() + 1)->json('data'))->keyBy('token');
+                $selectedNotice = $updates->diffKeys($beforeChoice)->sole();
+                $this->assertSame(['academic.grade.source.chosen', 'Física', 'Primero', $physicsNotice['url']],
+                    [$selectedNotice['event'], $selectedNotice['subject'], $selectedNotice['period'], $selectedNotice['url']]);
+                $selected = collect($this->getJson($profile)->assertOk()->assertJsonCount(2, 'data')->json('data'))->keyBy('materia');
+                $this->assertSame([$grade, $source, $origin], [
+                    $selected['Física']['nota'], $selected['Física']['fuente_elegida'], $selected['Física']['origen']]);
+                $this->assertSame($revised['Biología'], $selected['Biología']);
+                $this->assertSame(['3.2', 'colegio'], [$selected['Biología']['nota'], $selected['Biología']['fuente_elegida']]);
+                $beforeChoice = $updates;
+            }
+        }
+
+        $peer = User::create(['name' => 'Otro estudiante', 'email' => 'otro.certificado@example.test', 'role' => 'estudiante',
+            'status' => 'active', 'password' => 'Testing123!']);
+        $peer->assignRole('estudiante');
+        $login($peer->createToken('novedades')->plainTextToken);
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 0);
+        $this->getJson($profile.'?resultado='.$after['Biología']['token'])->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_ana_math_teacher_proposes_and_an_independent_reviewer_recognizes_one_grade(): void
+    {
+        $foreign = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otro-propuesta',
+            'plan' => 'premium', 'rector_email' => 'rector@otro-propuesta.test'])['tenant'];
+        $foreignAssignment = $foreign->run(fn () => OpaqueUrlToken::for('asignacion-docente', 1));
+        [$year, $periods, $group, $math, $ana, $enrollment] = $this->thirdPeriodEnrollment();
+        [, $rector, $assignment] = $this->configureMathGrades($year, $math, $group);
+        $teacher = User::create(['name' => 'Docente de Matemáticas', 'email' => 'math@example.test',
+            'role' => 'docente', 'status' => 'active', 'password' => 'Testing123!']);
+        $teacher->assignRole('docente');
+        $assignment->update(['docente_id' => $teacher->id]);
+        $teacherToken = $teacher->createToken('test')->plainTextToken;
+        $login = function ($token) { app('auth')->forgetGuards(); $this->withToken($token); };
+        $record = $this->base.'/matriculas/'.OpaqueUrlToken::for('matricula', $enrollment->id);
+        $staff = $record.'/definitivas-externas';
+        $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $assignment->id);
+        $own = $record.'/docencia/'.$assignmentToken.'/definitivas-externas';
+        $period = OpaqueUrlToken::for('periodo', $periods[0]->id);
+        $sheet = $this->base.'/evaluacion/planillas/'.$assignmentToken.'/'.$period;
+        $bulletin = $this->base.'/evaluacion/boletines/'.OpaqueUrlToken::for('matricula', $enrollment->id);
+        $mathRow = ['materia_origen' => 'Matemáticas', 'periodo_origen' => 'Primero', 'valor_original' => '80',
+            'desde' => $periods[0]->fecha_inicio->toDateString(), 'hasta' => $periods[0]->fecha_fin->toDateString()];
+        $pdf = "%PDF-1.4\n% Certificado de Ana\n%%EOF";
+        $this->post($staff, ['fecha_ingreso' => $periods[2]->fecha_inicio->toDateString(), 'colegio_origen' => 'Colegio A',
+            'grado_origen' => 'Primero', 'escala_origen' => '0 a 100', 'certificado' => UploadedFile::fake()->createWithContent('certificado.pdf', $pdf),
+            'resultados' => [$mathRow, [...$mathRow, 'materia_origen' => 'Química']]], ['Accept' => 'application/json'])->assertNoContent();
+        $file = $this->getJson($staff)->assertOk()->json('certificados.0');
+        [$mathResult, $chemistry] = array_column($file['resultados'], 'token');
+        $login($ana->createToken('test')->plainTextToken);
+        $this->getJson($own)->assertForbidden();
+        $login($teacherToken);
+        $this->getJson($staff)->assertForbidden();
+        $this->getJson(str_replace($assignmentToken, $foreignAssignment, $own))->assertNotFound();
+        $this->getJson(str_replace($assignmentToken, '1', $own))->assertNotFound();
+        $this->getJson($sheet)->assertOk()->assertJsonPath('data.permisos.proponer_equivalencias', true);
+        $form = $this->getJson($own)->assertOk()->assertJsonCount(1, 'certificados.0.resultados')
+            ->assertJsonPath('certificados.0.resultados.0.token', $mathResult)->assertJsonPath('puede_aprobar', false)->json();
+        $this->assertDoesNotMatchRegularExpression('/"(?:id|[a-z_]+_id)"\s*:/', json_encode($form));
+        $this->assertSame($pdf, $this->get($own.'/certificados/'.$file['archivo_token'])->assertOk()->streamedContent());
+        $payload = ['materia_token' => OpaqueUrlToken::for('materia', $math->id), 'periodo_token' => $period,
+            'version_escala' => $form['escala']['version'], 'valor' => '4.0', 'criterio' => '80 sobre 100 corresponde a 4 sobre 5.'];
+        $send = fn ($data) => $this->postJson($own.'/'.$mathResult.'/proponer', $data);
+        $this->postJson($own.'/'.$chemistry.'/proponer', $payload)->assertNotFound();
+        $send([...$payload, 'criterio' => ''])->assertUnprocessable();
+        $send([...$payload, 'valor' => '9'])->assertUnprocessable();
+        $assignment->update(['docente_id' => $rector->id]);
+        $this->getJson($own)->assertNotFound();
+        $send($payload)->assertNotFound();
+        $assignment->update(['docente_id' => $teacher->id]);
+        $send($payload)->assertNoContent();
+        $send([...$payload, 'valor' => '4'])->assertNoContent();
+        $case = $this->getJson($own)->assertOk()->assertJsonCount(1, 'certificados.0.resultados.0.propuestas')
+            ->assertJsonPath('certificados.0.resultados.0.decision', null)->json('certificados.0.resultados.0.propuestas.0');
+        $this->assertSame('pendiente', $case['estado']);
+        $this->assertSame($teacher->name, $case['docente']);
+        $this->assertSame($payload['version_escala'], $case['escala']['version']);
+        $review = fn ($token, $data) => $this->postJson($staff.'/'.$mathResult.'/propuestas/'.$token, $data);
+        $approve = ['decision' => 'aprobada'];
+        $review($case['token'], $approve)->assertForbidden();
+        $teacher->givePermissionTo(['academico.matriculas.gestionar', CertifiedExternalGrades::APPROVE]);
+        $login($teacherToken);
+        $review($case['token'], $approve)->assertForbidden();
+        $login($this->staffToken);
+        $this->postJson($staff.'/'.$mathResult.'/aprobar', $payload)->assertConflict();
+        $this->getJson($sheet)->assertOk()->assertJsonPath('data.resultados.0.estado', 'pendiente');
+        $this->getJson($bulletin)->assertOk()->assertJsonPath('data.asignaturas.0.periodos.0.estado', 'pendiente');
+        $review($case['token'], ['decision' => 'devuelta'])->assertUnprocessable();
+        $review($case['token'], ['decision' => 'devuelta', 'motivo' => 'Indicar el periodo del certificado.'])->assertNoContent();
+        $login($teacherToken);
+        $send([...$payload, 'anterior_token' => $case['token'], 'criterio' => 'El primer periodo acredita 80/100, equivalente a 4/5.'])->assertNoContent();
+        $login($this->staffToken);
+        $proposed = $this->getJson($staff)->assertOk()->assertJsonCount(2, 'certificados.0.resultados.0.propuestas')
+            ->assertJsonPath('certificados.0.resultados.0.propuestas.0.estado', 'devuelta')->json('certificados.0.resultados.0.propuestas.1');
+        $review($case['token'], $approve)->assertConflict();
+        $review($proposed['token'], $approve)->assertNoContent();
+        $review($proposed['token'], $approve)->assertNoContent();
+        $this->getJson($staff)->assertOk()->assertJsonPath('certificados.0.resultados.0.propuestas.1.responsable', $rector->name)
+            ->assertJsonPath('certificados.0.resultados.0.propuestas.1.estado', 'aprobada')
+            ->assertJsonPath('certificados.0.resultados.0.decision.criterio', $proposed['criterio'])
+            ->assertJsonPath('certificados.0.resultados.1.decision', null);
+        $this->getJson($sheet)->assertOk()->assertJsonCount(1, 'data.resultados')->assertJsonPath('data.resultados.0.display_value', '4');
+        $this->getJson($bulletin)->assertOk()->assertJsonPath('data.asignaturas.0.periodos.0.display_value', '4');
+        $this->assertSame(1, \App\Services\RecognizedPeriodGrades::approved([$enrollment->id], $math->id, $periods[0]->id)->count());
+        $this->assertSame(1, DB::table('audit_logs')->where('recurso', 'matricula_equivalencia')->count());
+        $this->assertSame(0, Calificacion::where('matricula_id', $enrollment->id)->count());
+        $this->assertSame('cerrado', $periods[0]->fresh()->estado);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([0])]
+    #[\PHPUnit\Framework\Attributes\TestWith([1])]
+    #[\PHPUnit\Framework\Attributes\TestWith([null])]
+    public function test_ana_replacement_teacher_offers_a_competing_math_equivalence(?int $choice): void
+    {
+        [$year, $periods, $group, $math, , $enrollment] = $this->thirdPeriodEnrollment();
+        [, $rector, $assignment] = $this->configureMathGrades($year, $math, $group);
+        $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
+        $record = $this->base.'/matriculas/'.$enrollmentToken;
+        $staff = $record.'/definitivas-externas';
+        $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $assignment->id);
+        $own = $record.'/docencia/'.$assignmentToken.'/definitivas-externas';
+        $first = OpaqueUrlToken::for('periodo', $periods[0]->id);
+        $sheet = $this->base.'/evaluacion/planillas/'.$assignmentToken.'/'.$first;
+        $report = $this->base.'/evaluacion/boletines/'.$enrollmentToken;
+        $this->post($staff, ['fecha_ingreso' => $periods[2]->fecha_inicio->toDateString(), 'colegio_origen' => 'Colegio A',
+            'grado_origen' => 'Primero', 'escala_origen' => '0 a 100',
+            'certificado' => UploadedFile::fake()->createWithContent('matematicas.pdf', "%PDF-1.4\n% Ana\n%%EOF"),
+            'resultados' => [['materia_origen' => 'Matemáticas', 'periodo_origen' => 'Primero', 'valor_original' => '80',
+                'desde' => $periods[0]->fecha_inicio->toDateString(), 'hasta' => $periods[0]->fecha_fin->toDateString()]]],
+            ['Accept' => 'application/json'])->assertNoContent();
+        $details = $this->getJson($staff)->assertOk()->json();
+        $result = $details['certificados'][0]['resultados'][0]['token'];
+        $payload = ['materia_token' => OpaqueUrlToken::for('materia', $math->id), 'periodo_token' => $first,
+            'version_escala' => $details['escala']['version']];
+        $login = function (string $token) { app('auth')->forgetGuards(); $this->withToken($token); };
+        $values = ['4', '4.2'];
+        $criteria = ['Conversión proporcional del 80 sobre 100.', 'Conversión según la rúbrica adjunta al certificado.'];
+        $tokens = $teachers = [];
+        $previousSession = null;
+        $send = fn ($data) => $this->postJson($own.'/'.$result.'/proponer', $data);
+        foreach (['Titular', 'Reemplazo'] as $i => $name) {
+            $teacher = User::create(['name' => $name, 'email' => strtolower($name).'@example.test', 'role' => 'docente',
+                'status' => 'active', 'password' => 'Testing123!']);
+            $teacher->assignRole('docente');
+            $teachers[] = $teacher;
+            $login($this->staffToken);
+            $this->putJson($this->base.'/asignaciones/'.$assignmentToken.'?opaque=1', [
+                'materia_token' => $payload['materia_token'], 'grupo_token' => OpaqueUrlToken::for('grupo', $group->id),
+                'docente_token' => OpaqueUrlToken::for('usuario', $teacher->id)])->assertOk();
+            $offer = [...$payload, 'valor' => $values[$i], 'criterio' => $criteria[$i]];
+            if ($i === 1) {
+                $login($previousSession);
+                $this->getJson($own)->assertNotFound();
+                $send($offer)->assertNotFound();
+                $offer['anterior_token'] = $tokens[0];
+            }
+            $previousSession = $teacher->createToken('docencia')->plainTextToken;
+            $login($previousSession);
+            if ($i === 1) {
+                $send([...$offer, 'periodo_token' => OpaqueUrlToken::for('periodo', $periods[1]->id)])->assertConflict();
+            }
+            $send($offer)->assertNoContent();
+            $send($offer)->assertNoContent();
+            $offers = $this->getJson($own)->assertOk()->assertJsonCount($i + 1, 'certificados.0.resultados.0.propuestas')
+                ->json('certificados.0.resultados.0.propuestas');
+            $tokens[] = $offers[$i]['token'];
+            $this->assertTrue($offers[$i]['propia']);
+            $send([...$offer, 'anterior_token' => $tokens[$i], 'valor' => '4.5'])->assertConflict();
+        }
+        $approve = ['decision' => 'aprobada', 'motivo' => 'El consejo contrastó la propuesta elegida con el certificado de Ana.'];
+        $url = fn ($i) => $staff.'/'.$result.'/propuestas/'.$tokens[$i];
+        foreach ($teachers as $i => $author) {
+            $author->givePermissionTo(['academico.matriculas.gestionar', CertifiedExternalGrades::APPROVE]);
+            $login($author->createToken('revision')->plainTextToken);
+            $this->postJson($url(1 - $i), $approve)->assertForbidden();
+        }
+        $login($this->staffToken);
+        $pending = $this->getJson($staff)->assertOk()->assertJsonPath('certificados.0.resultados.0.decision', null)
+            ->json('certificados.0.resultados.0.propuestas');
+        $this->assertSame(['pendiente', 'pendiente'], array_column($pending, 'estado'));
+        $this->postJson($url(0), ['decision' => 'aprobada', 'motivo' => ' '])->assertUnprocessable();
+        $this->postJson($staff.'/'.$result.'/aprobar', [...$payload, 'valor' => '4', 'criterio' => $criteria[0]])->assertConflict();
+        $this->getJson($report)->assertOk()->assertJsonPath('data.asignaturas.0.periodos.0.estado', 'pendiente');
+        $this->getJson($sheet)->assertOk()->assertJsonPath('data.resultados.0.estado', 'pendiente');
+        if ($choice === null) {
+            $reviewers = $workers = [];
+            foreach (['Andrea', 'Sara'] as $i => $name) {
+                $reviewer = $this->enrollmentOperator($name, CertifiedExternalGrades::APPROVE);
+                $reviewer->givePermissionTo('academico.matriculas.gestionar');
+                $reviewers[] = $reviewer;
+                $workers[] = $this->enrollmentRequestWorker($reviewer, substr($url($i), strlen($this->base) + 1), $approve);
+            }
+            $responses = $this->runCompetingEnrollmentRequests($year, $workers);
+            $this->assertEqualsCanonicalizing([204, 409], array_column($responses, 'status'));
+            $choice = $responses[0]['status'] === 204 ? 0 : 1;
+            $reviewer = $reviewers[$choice];
+        } else {
+            $this->postJson($url($choice), $approve)->assertNoContent();
+            $reviewer = $rector;
+        }
+        $this->postJson($url($choice), $approve)->assertNoContent();
+        $this->postJson($url(1 - $choice), $approve)->assertConflict();
+        $final = $this->getJson($staff)->assertOk()->json('certificados.0.resultados.0');
+        $this->assertSame($values[$choice], $final['decision']['valor']);
+        $this->assertSame($values, array_column($final['propuestas'], 'valor'));
+        $this->assertSame(['Titular', 'Reemplazo'], array_column($final['propuestas'], 'docente'));
+        $this->assertSame($criteria, array_column($final['propuestas'], 'criterio'));
+        foreach ($final['propuestas'] as $i => $proposal) {
+            $this->assertSame($i === $choice ? 'aprobada' : 'no_seleccionada', $proposal['estado']);
+            $this->assertSame($reviewer->name, $proposal['responsable']);
+            $this->assertSame($approve['motivo'], $proposal['motivo']);
+            $this->assertNotEmpty($proposal['resuelta_en']);
+        }
+        $this->getJson($sheet)->assertOk()->assertJsonCount(1, 'data.resultados')->assertJsonPath('data.resultados.0.display_value', $values[$choice]);
+        foreach ($periods->slice(1) as $period) {
+            $activity = $this->localMathActivity($assignment, $period);
+            Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $activity->id, 'valor' => '3', 'updated_by' => $rector->id]);
+            $period->update(['estado' => 'cerrado']);
+        }
+        $this->getJson($report)->assertOk()->assertJsonCount(1, 'data.asignaturas')->assertJsonCount(4, 'data.asignaturas.0.anual.trace.inputs')
+            ->assertJsonPath('data.asignaturas.0.periodos.0.display_value', $values[$choice])
+            ->assertJsonPath('data.asignaturas.0.anual.display_value', $choice === 0 ? '3.2' : '3.3');
+        $this->assertSame(1, DB::table('audit_logs')->where('recurso', 'matricula_equivalencia')->count());
+        $this->assertSame(3, DB::table('audit_logs')->where('recurso', 'matricula_propuesta_equivalencia')->count());
+        $this->assertSame(1, \App\Services\RecognizedPeriodGrades::approved([$enrollment->id], $math->id, $periods[0]->id)->count());
+        $this->assertSame('cerrado', $periods[0]->fresh()->estado);
+    }
+
     public function test_third_period_transfer_recognizes_two_external_math_grades_from_one_private_certificate(): void
     {
         $otherSchool = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otra escuela', 'slug' => 'externas-otra',
@@ -509,6 +1220,83 @@ trait CertifiedExternalGradeTests
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_final_grade_certificate_issues_only_approved_closed_year_results_for_ana(bool $byArea): void
+    {
+        [$year, $periods, $group, $math, $ana, $enrollment] = $this->thirdPeriodEnrollment();
+        [, $rector, $assignment] = $this->configureMathGrades($year, $math, $group);
+        if ($byArea) {
+            $area = \App\Models\Academico\Area::create(['ano_lectivo_id' => $year->id, 'nombre' => 'Ciencias exactas', 'estado' => 'activo']);
+            DB::table('materias_curriculares')->where('materia_id', $math->id)->update(['area_id' => $area->id]);
+            MetodoAprobacion::whereKey($year->siee['metodo_id'])->update(['ambito' => 'area']);
+            $year->update(['siee' => [...$year->siee, 'usar_areas' => true]]);
+        }
+        foreach (['3.5', '4.5', '3.5', '4.8'] as $i => $value) {
+            Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $this->localMathActivity($assignment, $periods[$i])->id,
+                'valor' => $value, 'updated_by' => $rector->id]);
+        }
+        $student = OpaqueUrlToken::for('matricula', $enrollment->id);
+        $file = $this->base.'/matriculas/'.$student;
+        $issue = $file.'/certificados-finales';
+        $this->getJson($file)->assertOk()->assertJsonPath('data.certificados_finales.puede_emitir', false);
+        $this->postJson($issue, ['version' => 1])->assertUnprocessable();
+        Periodo::where('ano_lectivo_id', $year->id)->update(['estado' => 'cerrado']);
+        $target = Grado::create(['ano_lectivo_id' => $year->id, 'nivel_id' => $group->grado->nivel_id, 'nombre' => 'Segundo', 'estado' => 'activo']);
+        $yearPath = $this->base.'/anos-lectivos/'.OpaqueUrlToken::for('ano-lectivo', $year->id);
+        $this->putJson($yearPath.'/promociones/politica', ['max_reprobadas' => 0, 'materias_obligatorias' => [], 'version' => 0])->assertOk();
+        $review = $this->getJson($yearPath.'/promociones')->assertOk()->json('data.0.propuesta');
+        $this->putJson($yearPath.'/promociones/'.$student, ['huella' => $review['huella'], 'resultado' => 'promovido', 'version' => 0,
+            'grado_destino_token' => OpaqueUrlToken::for('grado', $target->id), 'motivo' => 'Cierre revisado.'])->assertOk();
+        $this->postJson($issue, ['version' => 1])->assertUnprocessable();
+        $this->postJson($yearPath.'/cerrar', ['confirmar_promociones' => true])->assertOk();
+        $this->assertSame(0, BoletinEmision::count());
+        $this->getJson($file)->assertOk()->assertJsonPath('data.certificados_finales.puede_emitir', true)
+            ->assertJsonPath('data.certificados_finales.version', 1);
+        $this->postJson($issue, ['version' => 2])->assertConflict();
+        $this->postJson($issue, ['version' => 1])->assertNoContent();
+        $this->postJson($issue, ['version' => 1])->assertNoContent();
+        $record = $this->getJson($file)->assertOk()->assertJsonPath('data.certificados_finales.puede_emitir', false)
+            ->assertJsonCount(1, 'data.certificados_finales.emitidas')->json('data.certificados_finales.emitidas.0');
+        $this->assertEqualsCanonicalizing(['numero', 'token', 'grado', 'grupo', 'fecha_expedicion', 'firmante'], array_keys($record));
+        $download = $issue.'/'.$record['token'].'/pdf';
+        $original = $this->get($download)->assertOk()->assertDownload('certificado-CF-000001.pdf')->getContent();
+        $this->assertStringStartsWith('%PDF-', $original);
+        $this->assertSame($original, $this->get($download)->assertOk()->getContent());
+        $unit = $byArea ? 'Ciencias exactas' : 'Matemáticas';
+        $row = DB::table(\App\Services\Ingreso\FinalGradeCertificates::TABLE)->sole();
+        $this->assertEquals([['nombre' => $unit, 'valor' => '4.1']], json_decode($row->definitivas, true));
+        $this->assertSame(hash('sha256', $original), $row->pdf_sha256);
+        $this->assertSame(1, DB::table('audit_logs')->where('recurso', 'certificado_final_notas')->where('accion', 'CREATE')->count());
+        $this->get($issue.'/1/pdf')->assertNotFound();
+        $this->postJson($this->base.'/matriculas/1/certificados-finales', ['version' => 1])->assertNotFound();
+        $operator = $this->enrollmentOperator('Archivo', 'academico.matriculas.gestionar');
+        app('auth')->forgetGuards();
+        $this->withToken($operator->createToken('test')->plainTextToken);
+        $this->getJson($file)->assertJsonPath('data.certificados_finales', null);
+        $this->get($download)->assertForbidden();
+        $this->postJson($issue, ['version' => 1])->assertForbidden();
+        if ($reader = (new \Symfony\Component\Process\ExecutableFinder)->find('pdftotext')) {
+            $text = (new \Symfony\Component\Process\Process([$reader, '-layout', '-enc', 'UTF-8', '-', '-']))->setInput($original)->mustRun()->getOutput();
+            foreach (['CF-000001', 'Certificado final de notas', $year->nombre, $ana->name, $rector->name] as $needle) {
+                $this->assertStringContainsString($needle, $text);
+            }
+            $this->assertMatchesRegularExpression('/'.$unit.'\s+4,1\b/u', $text);
+            $this->assertSame(1, preg_match('/(?:[A-F0-9]{4}-){5}[A-F0-9]{4}/', $text, $match));
+            app('auth')->forgetGuards();
+            $this->withoutHeader('Authorization');
+            $this->postJson($this->base.'/constancias/verificar', ['codigo' => strtolower(str_replace('-', ' ', $match[0]))])
+                ->assertOk()->assertExactJson(['data' => ['numero' => 'CF-000001', 'colegio' => $row->colegio, 'fecha_expedicion' => $row->fecha_expedicion]]);
+            $this->postJson($this->base.'/constancias/verificar', ['codigo' => 'CF-000001'])->assertNotFound();
+            $other = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otro-certificado', 'plan' => 'premium',
+                'rector_email' => 'rector@otro-certificado.test'])['tenant'];
+            $this->postJson('http://otro-certificado.localhost/api/constancias/verificar', ['codigo' => $match[0]],
+                ['Origin' => 'http://otro-certificado.localhost'])->assertNotFound();
+            $foreign = $other->run(fn () => OpaqueUrlToken::for('matricula', $enrollment->id));
+            $this->withToken($this->staffToken)->get($this->base.'/matriculas/'.$foreign.'/certificados-finales/'.$record['token'].'/pdf')->assertNotFound();
+        }
+    }
+
     public function test_third_period_final_bulletin_links_anas_recalculated_annual_math_grade(): void
     {
         ['year' => $year, 'periods' => $periods, 'assignment' => $assignment, 'rector' => $rector, 'enrollment' => $enrollment,
@@ -532,6 +1320,11 @@ trait CertifiedExternalGradeTests
         $close = fn () => $this->postJson($yearPath.'/cerrar', ['confirmar_promociones' => true]);
         $approve($promotion());
         $close()->assertOk();
+        $file = $this->base.'/matriculas/'.$student;
+        $certificates = $file.'/certificados-finales';
+        $this->postJson($certificates, ['version' => 1])->assertNoContent();
+        $certificate = $this->getJson($file)->assertOk()->json('data.certificados_finales.emitidas.0.token');
+        $firstCertificate = $this->get($certificates.'/'.$certificate.'/pdf')->assertDownload('certificado-CF-000001.pdf')->getContent();
         $archive = $this->base.'/boletines/emisiones/';
         $emit = fn () => $this->postJson($archive.$student.'/emitir', ['contexto' => 'final']);
         $pdf = fn ($id) => $this->get($archive.'documentos/'.$id.'/pdf')->assertOk()->getContent();
@@ -548,6 +1341,8 @@ trait CertifiedExternalGradeTests
         $this->postJson($grades.'/'.$resultToken.'/eleccion', ['fuente' => 'certificado', 'version' => 1,
             'motivo' => 'Se solicita la corrección.', 'huella' => $choiceHash])->assertUnprocessable();
         $this->reopenBulletinYearAsPlatform($yearPath);
+        $this->postJson($certificates, ['version' => 1])->assertUnprocessable();
+        $this->assertSame($firstCertificate, $this->get($certificates.'/'.$certificate.'/pdf')->assertOk()->getContent());
         $choose('certificado', 1, 'El certificado cubre Matemáticas del primer periodo.');
         $math = $this->getJson($this->base.'/evaluacion/boletines/'.$student)->assertOk()->json('data.asignaturas.0');
         $this->assertSame('4.2', $math['anual']['display_value']);
@@ -560,6 +1355,14 @@ trait CertifiedExternalGradeTests
         $this->assertFalse($decision['decision']['vigente']);
         $approve($decision);
         $close()->assertOk();
+        $this->postJson($certificates, ['version' => 1])->assertConflict();
+        $this->postJson($certificates, ['version' => 2])->assertNoContent();
+        $latest = $this->getJson($file)->assertOk()->assertJsonCount(2, 'data.certificados_finales.emitidas')
+            ->assertJsonPath('data.certificados_finales.emitidas.1.token', $certificate)->json('data.certificados_finales.emitidas.0.token');
+        $this->get($certificates.'/'.$latest.'/pdf')->assertDownload('certificado-CF-000002.pdf');
+        $this->assertSame($firstCertificate, $this->get($certificates.'/'.$certificate.'/pdf')->assertOk()->getContent());
+        $this->assertSame(['3.4', '4.2'], DB::table(\App\Services\Ingreso\FinalGradeCertificates::TABLE)->orderBy('consecutivo')
+            ->pluck('definitivas')->map(fn ($json) => json_decode($json, true)[0]['valor'])->all());
         $second = $emit()->assertOk()->assertJsonPath('data.revision', 2)
             ->assertJsonPath('data.rectificacion.boletin_anterior_token', $first)
             ->assertJsonCount(1, 'data.rectificacion.cambios')
@@ -1284,6 +2087,201 @@ trait CertifiedExternalGradeTests
             'version' => 1, 'huella' => $updated['huella']])->assertNoContent();
         $this->getJson($report)->assertOk()->assertJsonPath('data.asignaturas.0.periodos.0.origen', 'valoracion')
             ->assertJsonPath('data.asignaturas.0.anual.display_value', '4.1');
+    }
+
+    public function test_ana_recognizes_castellana_once_in_lenguaje_and_leaves_chemistry_pending_until_assessment_approval(): void
+    {
+        $foreign = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otra-interna',
+            'plan' => 'premium', 'rector_email' => 'rector@otra-interna.test'])['tenant'];
+        [$year, $periods, $first, $castellana, $ana, $enrollment] = $this->thirdPeriodEnrollment();
+        $year->forceFill(['acceso_estudiantil' => true])->save();
+        $ana->assignRole('estudiante');
+        $anaSession = $ana->createToken('novedades')->plainTextToken;
+        $feed = $this->base.'/notification-updates';
+        $profile = $this->base.'/ingreso/mis-resultados';
+        $foreignSource = $foreign->run(fn () => OpaqueUrlToken::for('materia', $castellana->id));
+        $castellana->update(['nombre' => 'Lengua Castellana']);
+        [, $rector, $origin] = $this->configureMathGrades($year, $castellana, $first);
+        $enrollment->created_at = $year->fecha_inicio;
+        $enrollment->save();
+        $original = $this->localMathActivity($origin, $periods[0]);
+        $original->update(['nombre' => 'Lectura y comprensión']);
+        $originalMark = Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $original->id, 'valor' => '4.0', 'updated_by' => $rector->id]);
+        $grade = Grado::create(['ano_lectivo_id' => $year->id, 'nivel_id' => $first->grado->nivel_id, 'nombre' => 'Segundo', 'estado' => 'activo']);
+        $group = Grupo::create(['ano_lectivo_id' => $year->id, 'grado_id' => $grade->id, 'nombre' => 'B', 'estado' => 'activo']);
+        foreach (['Lenguaje', 'Química'] as $name) {
+            $subject = Materia::create(['ano_lectivo_id' => $year->id, 'nombre' => $name, 'intensidad_horaria' => 3, 'estado' => 'activo']);
+            DB::table('materias_curriculares')->insert(['ano_lectivo_id' => $year->id, 'grado_id' => $grade->id, 'materia_id' => $subject->id]);
+            $assignments[$name] = AsignacionDocente::create(['ano_lectivo_id' => $year->id, 'grupo_id' => $group->id, 'materia_id' => $subject->id, 'docente_id' => $rector->id]);
+        }
+        $studentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
+        $record = $this->base.'/matriculas/'.$studentToken;
+        $path = $record.'/equivalencias-internas';
+        $report = $this->base.'/evaluacion/boletines/'.$studentToken;
+        $sheet = fn ($name) => $this->base.'/evaluacion/planillas/'.OpaqueUrlToken::for('asignacion-docente', $assignments[$name]->id).'/'.OpaqueUrlToken::for('periodo', $periods[0]->id);
+        $this->postJson($record.'/correcciones', ['grupo_token' => OpaqueUrlToken::for('grupo', $group->id),
+            'motivo' => 'Cambio de grado con revisión de las materias de origen.', 'fecha_efectiva' => $periods[1]->fecha_inicio->toDateString(), 'version' => 0])->assertNoContent();
+        $this->getJson($record)->assertOk()->assertJsonPath('data.ver_equivalencias_internas', true);
+        $form = $this->getJson($path)->assertOk()->assertJsonCount(0, 'historial')->json();
+        $this->assertDoesNotMatchRegularExpression('/"(?:id|[a-z_]+_id)"\s*:/', json_encode($form));
+        $choices = collect($form['destinos'])->keyBy('materia');
+        $this->assertCount(2, $form['destinos']);
+        $slot = $choices['Lenguaje'];
+        $this->assertSame('Primero', $slot['periodo']);
+        $this->assertCount(1, $slot['origenes']);
+        $from = $slot['origenes'][0];
+        $this->assertSame(['Lengua Castellana', '4.0'], [$from['nombre'], $from['valor']]);
+        $reason = 'El consejo académico revisó los desempeños de lectura y escritura de ambas materias.';
+        $approval = ['motivo' => $reason, 'origen_token' => $from['token'], 'huella' => $from['huella']];
+        $url = $path.'/'.$slot['token'];
+        $operator = $this->enrollmentOperator('Andrea', 'academico.matriculas.gestionar');
+        $login = function ($token) { app('auth')->forgetGuards(); $this->withToken($token); };
+        $login($operator->createToken('test')->plainTextToken);
+        $this->getJson($path)->assertForbidden();
+        $this->postJson($url, $approval)->assertForbidden();
+        $operator->givePermissionTo(\App\Services\Ingreso\InternalEquivalences::APPROVE);
+        $login($operator->createToken('revision')->plainTextToken);
+        $this->postJson($url, [...$approval, 'motivo' => ' '])->assertUnprocessable();
+        $this->postJson($url, [...$approval, 'valor' => '4.9'])->assertUnprocessable();
+        $this->postJson($url, [...$approval, 'huella' => str_repeat('a', 64)])->assertConflict();
+        $this->postJson($path.'/1', $approval)->assertNotFound();
+        $this->postJson($url, [...$approval, 'origen_token' => $foreignSource])->assertNotFound();
+        $this->getJson(str_replace($studentToken, str_repeat('X',24), $path))->assertNotFound();
+        $login($this->staffToken);
+        $this->getJson($sheet('Lenguaje'))->assertOk()->assertJsonPath('data.resultados.0.estado', 'pendiente');
+        $login($anaSession);
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.event', 'enrollment.group.changed');
+        $login($operator->createToken('approval')->plainTextToken);
+        $this->postJson($url, $approval)->assertNoContent();
+        $this->postJson($url, $approval)->assertNoContent();
+        $this->postJson($url, [...$approval, 'motivo' => 'Otra decisión'])->assertConflict();
+        $this->postJson($path.'/'.$choices['Química']['token'], [...$approval, 'huella' => $choices['Química']['origenes'][0]['huella']])->assertConflict();
+        $this->getJson($path)->assertOk()->assertJsonCount(1,'historial')->assertJsonCount(0,'destinos')
+            ->assertJsonPath('historial.0.motivo', $reason)->assertJsonPath('historial.0.responsable', $operator->name)
+            ->assertJsonPath('historial.0.origen', 'Lengua Castellana')->assertJsonPath('historial.0.destino', 'Lenguaje');
+        $login($anaSession);
+        $notice = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 2)->json('data'))->sole('event', 'academic.equivalence.recognized');
+        $this->assertSame(['Lengua Castellana', 'Lenguaje', 'Primero'], [$notice['resource_title'], $notice['subject'], $notice['period']]);
+        $this->assertArrayNotHasKey('motivo', $notice);
+        $results = collect($this->getJson($profile)->assertOk()->json('data'))->keyBy('materia');
+        $recognized = $results['Lenguaje'];
+        $this->assertSame('/account/overview?resultado='.$recognized['token'], $notice['url']);
+        $this->assertSame(['Lengua Castellana','Primero','4.0'], [$recognized['materia_origen'], $recognized['periodo'], $recognized['nota']]);
+        $this->assertSame(['pendiente',null], [$results['Química']['estado'], $results['Química']['nota']]);
+        $peer = User::create(['name' => 'Otra estudiante', 'email' => 'otra.novedades@example.test', 'role' => 'estudiante',
+            'status' => 'active', 'password' => 'Testing123!']);
+        $peer->assignRole('estudiante');
+        $login($peer->createToken('novedades')->plainTextToken);
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 0);
+        $this->getJson($profile.'?resultado='.$recognized['token'])->assertOk()->assertJsonCount(0, 'data');
+        $login($anaSession);
+        $year->forceFill(['acceso_estudiantil' => false])->save();
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 0);
+        $year->forceFill(['acceso_estudiantil' => true])->save();
+        $login($this->staffToken);
+        $this->getJson($sheet('Lenguaje'))->assertOk()->assertJsonCount(1, 'data.resultados')
+            ->assertJsonPath('data.resultados.0.display_value', '4')->assertJsonPath('data.resultados.0.secciones', [])
+            ->assertJsonMissingPath('data.resultados.0.equivalencia_interna');
+        $this->getJson($sheet('Química'))->assertOk()->assertJsonPath('data.resultados.0.estado', 'pendiente')->assertJsonMissingPath('data.resultados.0.exact_value');
+        foreach ([1 => '3', 2 => '4', 3 => '5'] as $i => $mark) {
+            $activity = $this->localMathActivity($assignments['Lenguaje'], $periods[$i]);
+            Calificacion::create(['matricula_id' => $enrollment->id, 'actividad_id' => $activity->id, 'valor' => $mark, 'updated_by' => $rector->id]);
+        }
+        $subjects = collect($this->getJson($report)->assertOk()->assertJsonCount(2, 'data.asignaturas')->json('data.asignaturas'))->keyBy('nombre');
+        $this->assertSame(['4','3','4','5'], array_column($subjects['Lenguaje']['periodos'], 'display_value'));
+        $this->assertCount(4, $subjects['Lenguaje']['anual']['trace']['inputs']);
+        $this->assertSame('4', $subjects['Lenguaje']['anual']['display_value']);
+        $this->assertSame('pendiente', $subjects['Química']['periodos'][0]['estado']);
+        $this->assertSame('cerrado', $periods[0]->fresh()->estado);
+        $this->assertEquals(4, $originalMark->fresh()->valor);
+        $this->assertSame(1, DB::table('audit_logs')->where('recurso','matricula_equivalencia_interna')->where('motivo',$reason)->count());
+
+        // A school assessment for the other subject has its own approval and private notice.
+        $assessments = $record.'/valoraciones-ingreso';
+        $form = $this->getJson($assessments)->assertOk()->json();
+        $chemistry = collect($form['traslados'])->firstWhere('token', $choices['Química']['token']);
+        $this->post($assessments, [
+            'traslado_token' => $chemistry['token'], 'materia_token' => $chemistry['materia_token'], 'periodo_token' => $chemistry['periodo_token'],
+            'valor' => '3.6', 'version_escala' => $form['escala']['version'], 'motivo' => 'Evaluación de las competencias pendientes de Química.',
+            'soporte' => UploadedFile::fake()->createWithContent('rubrica.pdf', "%PDF-1.4\n% Rúbrica\n%%EOF"),
+        ], ['Accept' => 'application/json'])->assertNoContent();
+        $assessment = $this->getJson($assessments)->assertOk()->json('valoraciones.0.token');
+        $decision = ['valor' => '3.8', 'version_escala' => $form['escala']['version'], 'criterio' => 'Definitiva aprobada tras revisar la rúbrica.'];
+        $approveAssessment = $assessments.'/'.$assessment.'/aprobar';
+        $login($anaSession);
+        $this->postJson($approveAssessment, $decision)->assertForbidden();
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 2);
+        $this->assertSame($results['Química'], collect($this->getJson($profile)->assertOk()->json('data'))->firstWhere('materia', 'Química'));
+        $login($this->staffToken);
+        $this->postJson($approveAssessment, $decision)->assertNoContent();
+        $this->postJson($approveAssessment, $decision)->assertNoContent();
+        $this->postJson($approveAssessment, [...$decision, 'valor' => '4.1'])->assertConflict();
+        $login($anaSession);
+        $notices = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 3)->json('data'));
+        $chemistryNotice = $notices->sole('event', 'academic.assessment.approved');
+        $this->assertSame($notice, $notices->sole('event', 'academic.equivalence.recognized'));
+        $this->assertSame(['Química', 'Primero'], [$chemistryNotice['subject'], $chemistryNotice['period']]);
+        $after = collect($this->getJson($profile)->assertOk()->json('data'));
+        $chemistryGrade = $after->sole('materia', 'Química');
+        $this->assertSame(['calculado', 'valoracion', '3.8'], [$chemistryGrade['estado'], $chemistryGrade['origen'], $chemistryGrade['nota']]);
+        $this->assertSame('/account/overview?resultado='.$chemistryGrade['token'], $chemistryNotice['url']);
+        $this->assertSame($recognized, $after->sole('materia', 'Lenguaje'));
+        $login($operator->createToken('revision-quimica')->plainTextToken);
+        $this->rectifyFirstPeriodChemistryWithRetry($assessments, $assessment, $operator);
+        $login($anaSession);
+        $correctedNotices = collect($this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 4)->json('data'));
+        $this->assertSame($chemistryNotice, $correctedNotices->sole('event', 'academic.assessment.approved'));
+        $this->assertSame($notice, $correctedNotices->sole('event', 'academic.equivalence.recognized'));
+        $correction = $correctedNotices->sole('event', 'academic.assessment.rectified');
+        $this->assertNotSame($chemistryNotice['token'], $correction['token']);
+        $this->assertSame(['Química', 'Primero', $chemistryNotice['url']], [$correction['subject'], $correction['period'], $correction['url']]);
+        $correctedGrades = collect($this->getJson($profile)->assertOk()->json('data'));
+        $this->assertSame([...$chemistryGrade, 'nota' => '4.1'], $correctedGrades->sole('materia', 'Química'));
+        $this->assertSame($recognized, $correctedGrades->sole('materia', 'Lenguaje'));
+        $login($peer->createToken('valoracion-ajena')->plainTextToken);
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 0);
+        $this->getJson($profile.'?resultado='.$chemistryGrade['token'])->assertOk()->assertJsonCount(0, 'data');
+        $login($this->staffToken);
+
+        // Moving again keeps a single equivalence in the file. Returning to the source restores its actual grade.
+        $parallel = Grupo::create(['ano_lectivo_id' => $year->id, 'grado_id' => $grade->id, 'nombre' => 'C', 'estado' => 'activo']);
+        $move = ['fecha_efectiva' => $periods[2]->fecha_inicio->toDateString(), 'motivo' => 'Revisión de la ubicación escolar.'];
+        $this->postJson($record.'/correcciones', [...$move, 'grupo_token' => OpaqueUrlToken::for('grupo', $parallel->id), 'version' => 1])->assertNoContent();
+        $this->postJson($url, $approval)->assertNotFound();
+        $this->getJson($path)->assertOk()->assertJsonCount(1, 'historial');
+        $carried = collect($this->getJson($report)->assertOk()->json('data.asignaturas'))->firstWhere('nombre', 'Lenguaje');
+        $this->assertSame('4', $carried['periodos'][0]['display_value']);
+        $login($anaSession);
+        $this->getJson($feed)->assertOk()->assertJsonPath('meta.total', 5)->assertJsonFragment(['url' => $notice['url']]);
+        $login($this->staffToken);
+        $this->postJson($record.'/correcciones', [...$move, 'grupo_token' => OpaqueUrlToken::for('grupo', $first->id), 'version' => 2])->assertNoContent();
+        $returned = $this->getJson($path)->assertOk()->assertJsonCount(1, 'historial')->json('destinos');
+        $this->assertNotContains('Primero', array_column($returned, 'periodo'));
+        $this->getJson($report)->assertOk()->assertJsonCount(1, 'data.asignaturas')
+            ->assertJsonPath('data.asignaturas.0.nombre', 'Lengua Castellana')->assertJsonPath('data.asignaturas.0.periodos.0.display_value', '4');
+    }
+
+    private function rectifyFirstPeriodChemistryWithRetry(string $assessments, string $assessment, User $operator): void
+    {
+        $endpoint = $assessments.'/'.$assessment.'/rectificaciones';
+        $data = ['valor' => '4.1', 'version' => 0, 'motivo' => 'La revisión de la rúbrica corrige la suma del primer periodo.'];
+        $send = fn (array $fields) => $this->post($endpoint, [...$fields, 'soporte' =>
+            UploadedFile::fake()->createWithContent('revision-quimica.pdf', "%PDF-1.4\n% Revisión de Química\n%%EOF")],
+            ['Accept' => 'application/json']);
+        $send($data)->assertForbidden();
+        $operator->givePermissionTo(EntryAssessments::RECTIFY);
+        app('auth')->forgetGuards();
+        $this->postJson($endpoint, $data)->assertUnprocessable()->assertJsonValidationErrors('soporte');
+        $send([...$data, 'motivo' => ' '])->assertUnprocessable();
+        $send([...$data, 'valor' => '3.8'])->assertUnprocessable();
+        $send($data)->assertNoContent();
+        $send($data)->assertNoContent();
+        $send([...$data, 'valor' => '4.3'])->assertConflict();
+        $this->getJson($assessments)->assertOk()->assertJsonPath('valoraciones.0.version', 1)
+            ->assertJsonCount(1, 'valoraciones.0.rectificaciones')->assertJsonPath('valoraciones.0.rectificaciones.0.anterior.valor', '3.8')
+            ->assertJsonPath('valoraciones.0.rectificaciones.0.nueva.valor', '4.1')
+            ->assertJsonPath('valoraciones.0.rectificaciones.0.motivo', $data['motivo'])
+            ->assertJsonPath('valoraciones.0.rectificaciones.0.archivo_nombre', 'revision-quimica.pdf');
     }
 
     public function test_third_period_grade_change_preserves_math_and_leaves_new_chemistry_pending(): void

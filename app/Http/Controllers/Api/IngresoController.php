@@ -24,7 +24,10 @@ use App\Support\AcademicTokenIndex;
 use App\Support\Audit\AuditLogger;
 use App\Support\OpaqueUrlToken;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -51,6 +54,33 @@ final class IngresoController extends Controller
         return $this->intake->resolve('ingreso-solicitud', $token, Solicitud::query());
     }
 
+    private function countsByStatus(Builder $applications): Collection
+    {
+        return (clone $applications)->selectRaw('estado, count(*) as total')
+            ->groupBy('estado')->orderBy('estado')->pluck('total', 'estado')->map(fn ($count) => (int) $count);
+    }
+
+    public function summary(Request $request): JsonResponse
+    {
+        $this->permit($request, 'ver');
+        $actor = $request->user();
+        abort_if($actor->role === 'estudiante' || $actor->hasRole('estudiante'), 403);
+        return response()->json(['data' => $this->dashboardCounts()])->header('Cache-Control', 'no-store, private');
+    }
+
+    public function dashboardCounts(): array
+    {
+        $counts = $this->countsByStatus(Solicitud::query());
+
+        return [
+            'total' => $counts->sum(),
+            'confirmadas' => $counts->get('matriculada', 0),
+            'pendientes_grupo' => $counts->get('aprobada', 0),
+            'por_revisar' => $counts->only(Solicitud::ESTADOS_POR_REVISAR)->sum(),
+            'otros' => (object) $counts->except(['matriculada', 'aprobada', ...Solicitud::ESTADOS_POR_REVISAR])->all(),
+        ];
+    }
+
     public function catalog(Request $r)
     {
         $this->intake->requirePlan();
@@ -58,7 +88,7 @@ final class IngresoController extends Controller
 
         return response()->json(['correo_operativo' => app(SchoolMail::class)->ready(),
             'conteos' => $r->user()->can('ingreso.ver')
-                ? Solicitud::selectRaw('estado, count(*) as total')->groupBy('estado')->pluck('total', 'estado')
+                ? $this->countsByStatus(Solicitud::query())
                 : [],
             'zona_horaria' => tenant()->zonaHorariaInstitucional(),
             'anos' => AnoLectivo::whereIn('estado', ['planificado', 'en_curso'])->orderByDesc('nombre')->get()->map(fn ($y) => [
@@ -174,9 +204,11 @@ final class IngresoController extends Controller
         $this->permit($r, 'ver');
         $c = $campaign ? $this->campaign($campaign) : null;
         $r->validate(['page' => 'sometimes|integer|min:1', 'buscar' => 'nullable|string|max:100', 'grado_token' => 'nullable|string|size:24',
-            'estado' => ['nullable', Rule::in(['pin_pendiente', 'borrador', 'enviada', 'revision', 'correcciones', 'validada', 'espera', 'aprobada', 'rechazada', 'anulada', 'matriculada'])]]);
+            'pendientes' => 'sometimes|boolean',
+            'estado' => ['nullable', Rule::in(['por_revisar', 'pin_pendiente', 'borrador', 'enviada', 'revision', 'correcciones', 'validada', 'espera', 'aprobada', 'rechazada', 'anulada', 'matriculada'])]]);
         $grade = $r->filled('grado_token') ? $this->intake->resolve('grado', $r->grado_token, Grado::query()) : null;
         $query = Solicitud::with('campana')->when($c, fn ($q) => $q->where('campana_id', $c->id))
+            ->when($r->boolean('pendientes'), fn ($q) => $q->porAtender())
             ->when($grade, fn ($q) => $q->where('grado_id', $grade->id));
         if ($r->filled('buscar')) {
             $term = mb_strtolower($r->string('buscar')->trim()->toString());
@@ -190,8 +222,12 @@ final class IngresoController extends Controller
                     ->orWhereRaw('lower(cast(datos as text)) like ?', ['%'.$term.'%']);
             });
         }
-        $counts = (clone $query)->selectRaw('estado, count(*) as total')->groupBy('estado')->pluck('total', 'estado');
-        $query->when($r->filled('estado'), fn ($q) => $q->where('estado', $r->estado));
+        $counts = $this->countsByStatus($query);
+        if ($r->estado === 'por_revisar') {
+            $query->whereIn('estado', Solicitud::ESTADOS_POR_REVISAR);
+        } elseif ($r->filled('estado')) {
+            $query->where('estado', $r->estado);
+        }
         $p = $query->orderByDesc('id')->paginate(30);
 
         return response()->json(['data' => $p->getCollection()->map(fn ($s) => $this->intake->present($s, false)),

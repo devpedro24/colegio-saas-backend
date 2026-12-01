@@ -206,7 +206,7 @@ final class EnrollmentAccessTest extends TestCase
             $applications[] = $application;
             $pairs[] = ['solicitud_token' => OpaqueUrlToken::for('ingreso-solicitud', $application->id),
                 'grupo_token' => OpaqueUrlToken::for('grupo', $group->id)];
-            $workers[] = $this->enrollmentRequestWorker($operator, 'campanas/'.$this->campaign.'/distribuir',
+            $workers[] = $this->enrollmentRequestWorker($operator, 'ingreso/campanas/'.$this->campaign.'/distribuir',
                 ['confirmar' => true, 'asignaciones' => [$pairs[$index]]]);
         }
 
@@ -260,6 +260,122 @@ final class EnrollmentAccessTest extends TestCase
                 'nacimiento' => today()->subYears(7)->toDateString()]]);
     }
 
+    public function test_enrollment_dashboard_counts_match_the_list_across_campaigns_and_change_with_the_application(): void
+    {
+        $endpoint = $this->base.'/ingreso/resumen';
+        $empty = ['total' => 0, 'confirmadas' => 0, 'pendientes_grupo' => 0, 'por_revisar' => 0, 'otros' => []];
+        $this->withToken($this->staffToken)->getJson($endpoint)->assertOk()->assertExactJson(['data' => $empty]);
+        $campaign = Campana::sole();
+        $second = $campaign->replicate();
+        $second->nombre = 'Segunda convocatoria';
+        $second->save();
+        $grade = Grado::sole();
+        $states = ['matriculada', 'aprobada', 'enviada', 'revision', 'pin_pendiente', 'borrador',
+            'correcciones', 'validada', 'espera', 'rechazada', 'anulada'];
+        $pending = null;
+        foreach ($states as $index => $state) {
+            $application = $this->validatedApplicant($index % 2 ? $second : $campaign, $grade, 'Prueba'.$index);
+            $application->update(['estado' => $state]);
+            if ($state === 'aprobada') {
+                $pending = $application;
+            }
+        }
+        $response = $this->getJson($endpoint)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertExactJson(['data' => ['total' => 11, 'confirmadas' => 1, 'pendientes_grupo' => 1, 'por_revisar' => 2,
+                'otros' => ['pin_pendiente' => 1, 'borrador' => 1, 'correcciones' => 1, 'validada' => 1,
+                    'espera' => 1, 'rechazada' => 1, 'anulada' => 1]]]);
+        foreach (['matriculada' => 'confirmadas', 'aprobada' => 'pendientes_grupo', 'por_revisar' => 'por_revisar'] as $filter => $key) {
+            $this->getJson($this->base.'/ingreso/solicitudes?estado='.$filter)->assertOk()->assertJsonPath('total', $response->json('data.'.$key));
+        }
+        $pending->update(['estado' => 'matriculada']);
+        $this->getJson($endpoint)->assertOk()->assertJsonPath('data.total', 11)->assertJsonPath('data.confirmadas', 2)
+            ->assertJsonPath('data.pendientes_grupo', 0);
+    }
+
+    public function test_enrollment_dashboard_requires_intake_read_access_and_is_isolated_by_school(): void
+    {
+        $endpoint = $this->base.'/ingreso/resumen';
+        $this->withToken($this->staffToken)->getJson($endpoint)->assertOk();
+        $this->validatedApplicant(Campana::sole(), Grado::sole(), 'Ana');
+        foreach (['docente', 'estudiante'] as $role) {
+            $user = User::create(['name' => $role, 'email' => $role.'@dashboard.test', 'password' => 'Testing123!',
+                'role' => $role, 'status' => 'active', 'must_change_password' => false]);
+            $user->assignRole($role);
+            if ($role === 'estudiante') {
+                $user->givePermissionTo('ingreso.ver');
+            }
+            app('auth')->forgetGuards();
+            $this->withToken($user->createToken('test')->plainTextToken)->getJson($endpoint)->assertForbidden();
+        }
+        tenancy()->end();
+        $other = app(TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otro-colegio',
+            'plan' => 'premium', 'rector_email' => 'rector@otro-dashboard.test'])['tenant'];
+        $other->update(['status' => 'active']);
+        $token = $other->run(function () {
+            $rector = User::where('role', 'rector')->firstOrFail();
+            $rector->update(['must_change_password' => false]);
+
+            return $rector->createToken('test')->plainTextToken;
+        });
+        app('auth')->forgetGuards();
+        $this->withHeader('Origin', 'http://otro-colegio.localhost')->withToken($token)
+            ->getJson('http://otro-colegio.localhost/api/ingreso/resumen')->assertOk()->assertJsonPath('data.total', 0);
+        app('auth')->forgetGuards();
+        $this->withHeader('Origin', 'http://inscripciones.localhost')->withToken($this->staffToken)
+            ->getJson($endpoint)->assertOk()->assertJsonPath('data.total', 1);
+    }
+
+    public function test_dashboard_pending_actions_match_permissions_and_filtered_applications(): void
+    {
+        $url = $this->base.'/dashboard/pendientes';
+        $this->withToken($this->staffToken)->getJson($url)->assertOk()->assertExactJson(['data' => []]);
+        $application = $this->validatedApplicant(Campana::sole(), Grado::sole(), 'Ana');
+        $token = OpaqueUrlToken::for('ingreso-solicitud', $application->id);
+        foreach (['pin_pendiente' => 'entregar_pin', 'enviada' => 'revisar_expediente', 'revision' => 'revisar_expediente',
+            'validada' => 'decidir_admision', 'aprobada' => 'asignar_grupo'] as $state => $task) {
+            $application->update(['estado' => $state, 'enviada_en' => $state === 'pin_pendiente' ? null : now()]);
+            $this->getJson($url)->assertOk()->assertExactJson(['data' => [['tipo' => $task, 'cantidad' => 1]]]);
+            $this->getJson($this->base.'/ingreso/solicitudes?pendientes=1&estado='.($task === 'revisar_expediente' ? 'por_revisar' : $state))
+                ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.url_token', $token);
+        }
+        $reader = User::create(['name' => 'Lectura', 'email' => 'lectura@test.test', 'password' => 'Testing123!',
+            'role' => 'docente', 'status' => 'active', 'must_change_password' => false]);
+        $reader->assignRole('docente');
+        $reader->givePermissionTo('ingreso.ver');
+        app('auth')->forgetGuards();
+        $this->withToken($reader->createToken('test')->plainTextToken)->getJson($url)->assertOk()->assertExactJson(['data' => []]);
+        app('auth')->forgetGuards();
+        $application->update(['estado' => 'matriculada']);
+        $this->withToken($this->staffToken)->getJson($url)->assertOk()->assertExactJson(['data' => []]);
+        $application->update(['estado' => 'pin_pendiente', 'enviada_en' => null]);
+        Campana::sole()->update(['abierta' => false]);
+        $this->getJson($url)->assertOk()->assertExactJson(['data' => []]);
+        $this->getJson($this->base.'/ingreso/solicitudes?pendientes=1&estado=pin_pendiente')->assertOk()->assertJsonPath('total', 0);
+        $application->update(['estado' => 'enviada']);
+        $second = $this->validatedApplicant(Campana::sole(), Grado::sole(), 'Rosa');
+        $second->update(['estado' => 'revision']);
+        $this->getJson($url)->assertOk()->assertExactJson(['data' => [['tipo' => 'revisar_expediente', 'cantidad' => 2]]]);
+        AnoLectivo::sole()->update(['estado' => 'cerrado']);
+        $this->getJson($url)->assertOk()->assertExactJson(['data' => []]);
+        $this->getJson($this->base.'/ingreso/solicitudes?pendientes=1&estado=por_revisar')->assertOk()->assertJsonPath('total', 0);
+    }
+
+    public function test_dashboard_pending_manual_period_disappears_after_closing(): void
+    {
+        $url = $this->base.'/dashboard/pendientes';
+        $this->withToken($this->staffToken)->getJson($url)->assertOk()->assertJsonCount(0, 'data');
+        $year = AnoLectivo::sole();
+        $period = $year->periodos()->create(['nombre' => 'Primero', 'orden' => 1, 'fecha_inicio' => '2027-01-01',
+            'fecha_fin' => '2027-02-28', 'estado' => 'abierto', 'reapertura_manual' => true]);
+        $this->travelTo(now()->setDate(2027, 3, 2));
+        $token = OpaqueUrlToken::for('periodo', $period->id);
+        $this->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.tipo', 'cerrar_periodo')
+            ->assertJsonPath('data.0.ano_token', OpaqueUrlToken::for('ano-lectivo', $year->id))
+            ->assertJsonPath('data.0.periodo_token', $token);
+        $this->postJson($this->base.'/periodos/'.$token.'/cerrar?opaque=1')->assertOk();
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_two_operators_approve_ana_once_using_one_grade_seat_and_one_notice(): void
     {
         $this->withToken($this->staffToken)->withHeader('Accept-Language', 'es')
@@ -279,8 +395,8 @@ final class EnrollmentAccessTest extends TestCase
         $second = $this->enrollmentOperator('Sara', 'ingreso.decidir');
         $path = $decisionPath($ana);
         $responses = $this->runCompetingEnrollmentRequests($year, [
-            $this->enrollmentRequestWorker($first, $path, $decision),
-            $this->enrollmentRequestWorker($second, $path, $decision),
+            $this->enrollmentRequestWorker($first, 'ingreso/'.$path, $decision),
+            $this->enrollmentRequestWorker($second, 'ingreso/'.$path, $decision),
         ]);
         foreach ($responses as $response) {
             $this->assertSame(200, $response['status'], $response['message'] ?? '');
@@ -562,7 +678,7 @@ final class EnrollmentAccessTest extends TestCase
             $this->postJson($api.$urls['validacion'], $resend)->assertConflict();
             $operators = [];
             foreach (['Andrea', 'Sara'] as $name) {
-                $operators[] = $this->enrollmentRequestWorker($this->enrollmentOperator($name, 'ingreso.correos.revisar'), $urls['admision'], $resend);
+                $operators[] = $this->enrollmentRequestWorker($this->enrollmentOperator($name, 'ingreso.correos.revisar'), 'ingreso/'.$urls['admision'], $resend);
             }
             $responses = $this->runCompetingEnrollmentRequests($notices['admision'], $operators);
             $this->assertEqualsCanonicalizing([200, 409], array_column($responses, 'status'));

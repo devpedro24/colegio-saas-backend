@@ -58,12 +58,16 @@ use App\Http\Middleware\RequireOpaqueAcademicContract;
 use App\Http\Middleware\ResolveAcademicInputIdentifiers;
 use App\Http\Middleware\ResolveAcademicRouteIdentifier;
 use App\Http\Middleware\ResolveOpaqueSieeYear;
+use App\Http\Controllers\Api\DashboardPendingController;
 use App\Services\ConfigurationGate;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/work_drafts.php';
+Route::get('/dashboard/resumen', [\App\Http\Controllers\Api\DashboardController::class, 'school']);
+Route::get('/dashboard/pendientes', DashboardPendingController::class);
 Route::get('/notification-records', [NotificationRecordController::class, 'index']);
 Route::get('/notification-updates', [NotificationUpdateController::class, 'index']);
+Route::get('/notification-updates/movimientos/{token}', [NotificationUpdateController::class, 'movement'])->where('token', '[A-Za-z0-9_-]{24}');
 Route::post('/work-draft-files/response/{resourceToken}/{token}', [WorkDraftFileController::class, 'storeResponse'])
     ->where(['resourceToken' => '[A-Za-z0-9_-]{24}', 'token' => '[A-Za-z0-9_-]{24}'])->middleware('throttle:30,1');
 Route::post('/work-draft-files/{sectionToken}/{token}', [WorkDraftFileController::class, 'store'])
@@ -360,6 +364,7 @@ Route::middleware(RequireOpaqueAcademicContract::class)->group(function () {
 
     Route::get('/horarios', [HorarioController::class, 'index'])->middleware(ResolveAcademicInputIdentifiers::class);
     Route::get('/asistencias', [AsistenciaController::class, 'index']);
+    Route::get('/asistencias/tendencia', [AsistenciaController::class, 'tendencia']);
     Route::get('/asistencias/planilla', [AsistenciaController::class, 'sheet']);
     Route::put('/asistencias', [AsistenciaController::class, 'save']);
     Route::get('/asistencias/politica/{ano}', [AsistenciaController::class, 'policy'])
@@ -444,6 +449,9 @@ Route::middleware(RequireOpaqueAcademicContract::class)->group(function () {
             Route::post('/{selector}', [SchoolMailReviewController::class, 'decide'])->defaults('modulo', 'eventos');
         });
         Route::get('/eventos/catalogo', [EventoController::class, 'catalogo']);
+        Route::get('/eventos/proximos', [EventoController::class, 'proximos']);
+        Route::get('/eventos/avisos-institucionales', [EventoController::class, 'avisosInstitucionales'])
+            ->middleware('can:portal.acceder');
         Route::get('/eventos/resumen', [EventoController::class, 'resumen']);
         Route::get('/eventos/flujo', [EventoController::class, 'flujo']);
         Route::get('/eventos/tareas', [EventoController::class, 'tareas']);
@@ -506,6 +514,10 @@ Route::prefix('matriculas')->middleware(RequireOpaqueAcademicContract::class)->c
     Route::post('/', 'store');
     Route::get('/geografia', 'geography');
     Route::get('/{token}', 'show');
+    Route::post('/{token}/certificados-finales', 'issueFinalGradeCertificate');
+    Route::get('/{token}/certificados-finales/{document}/pdf', 'downloadFinalGradeCertificate')->where('document', '[A-Za-z0-9]{24}');
+    Route::post('/{token}/constancias-estudio', 'issueStudyCertificate');
+    Route::get('/{token}/constancias-estudio/{document}/pdf', 'downloadStudyCertificate')->where('document', '[A-Za-z0-9]{24}');
     Route::post('/{token}/correcciones', 'correctPlacement');
     Route::post('/{token}/promociones-anticipadas', 'recommendPromotion');
     Route::post('/{token}/promociones-anticipadas/{case}/decision', 'decidePromotion');
@@ -520,6 +532,8 @@ Route::prefix('matriculas')->middleware(RequireOpaqueAcademicContract::class)->c
     Route::post('/{token}/consolidaciones/{result}/apoyos', 'assignSupport');
     Route::post('/{token}/consolidaciones/{result}/aprobar', 'approveConsolidation');
     Route::get('/{token}/valoraciones-ingreso', 'entryAssessments');
+    Route::get('/{token}/equivalencias-internas', 'internalEquivalences');
+    Route::post('/{token}/equivalencias-internas/{result}', 'approveInternalEquivalence')->where('result', '[A-Za-z0-9]{24}');
     Route::get('/{token}/autorizaciones-cierre', 'closedAuthorizations');
     Route::post('/{token}/autorizaciones-cierre', 'authorizeClosedGrade');
     Route::post('/{token}/autorizaciones-cierre/{grant}/registrar', 'registerClosedGrade')->where('grant', '[A-Za-z0-9]{24}');
@@ -530,6 +544,13 @@ Route::prefix('matriculas')->middleware(RequireOpaqueAcademicContract::class)->c
     Route::post('/{token}/valoraciones-ingreso/{result}/rectificaciones', 'rectifyAssessment')->where('result', '[A-Za-z0-9]{24}');
     Route::get('/{token}/valoraciones-ingreso/{result}/rectificaciones/{document}', 'downloadAssessmentRectification')->where(['result' => '[A-Za-z0-9]{24}', 'document' => '[A-Za-z0-9_-]{24}']);
     Route::get('/{token}/valoraciones-ingreso/soportes/{document}', 'downloadAssessmentEvidence');
+    Route::prefix('/{token}/docencia/{assignment}/definitivas-externas')->group(function () {
+        Route::get('/', 'teacherExternalGrades');
+        Route::post('/{result}/proponer', 'proposeExternalGrade')->where('result', '[A-Za-z0-9]{24}');
+        Route::get('/certificados/{document}', 'downloadTeacherCertificate')->where('document', '[A-Za-z0-9_-]{24}');
+    });
+    Route::post('/{token}/definitivas-externas/{result}/propuestas/{proposal}', 'reviewTeacherProposal')
+        ->where(['result' => '[A-Za-z0-9]{24}', 'proposal' => '[A-Za-z0-9]{24}']);
     Route::get('/{token}/definitivas-externas', 'externalGrades');
     Route::post('/{token}/definitivas-externas/pendientes', 'registerPendingCertificate');
     Route::post('/{token}/definitivas-externas', 'registerExternalGrades');
@@ -537,6 +558,7 @@ Route::prefix('matriculas')->middleware(RequireOpaqueAcademicContract::class)->c
     Route::post('/{token}/definitivas-externas/{result}/rectificaciones', 'rectifyExternalGrade')->where('result', '[A-Za-z0-9]{24}');
     Route::get('/{token}/definitivas-externas/{result}/rectificaciones/{document}', 'downloadExternalRectification')->where(['result' => '[A-Za-z0-9]{24}', 'document' => '[A-Za-z0-9_-]{24}']);
     Route::post('/{token}/definitivas-externas/{result}/aprobar', 'approveExternalGrade');
+    Route::post('/{token}/definitivas-externas/{result}/distribucion', 'distributeExternalArea')->where('result', '[A-Za-z0-9]{24}');
     Route::post('/{token}/definitivas-externas/certificados/{document}/sin-equivalencia', 'markWithoutEquivalence');
     Route::get('/{token}/definitivas-externas/certificados/{document}', 'downloadCertificate');
     Route::get('/{token}/notas-de-actividades', 'activityGrades');
@@ -555,6 +577,7 @@ Route::prefix('mi-renovacion/{renewalToken}')->where(['renewalToken' => '[A-Za-z
     });
 
 Route::prefix('ingreso')->middleware(RequireOpaqueAcademicContract::class)->controller(IngresoController::class)->group(function () {
+    Route::get('/resumen', 'summary');
     Route::get('/catalogo', 'catalog');
     Route::get('/mi-estado', 'studentStatus');
     Route::get('/mis-resultados', 'studentResults');

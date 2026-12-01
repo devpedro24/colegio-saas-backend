@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Academico\AnoLectivo;
+use App\Models\Academico\AsignacionDocente;
 use App\Models\Academico\Grupo;
 use App\Models\Academico\Matricula;
 use App\Models\Ingreso\Campana;
@@ -14,9 +15,11 @@ use App\Models\Ingreso\Solicitud;
 use App\Models\StoredFile;
 use App\Models\User;
 use App\Services\GradebookService;
+use App\Services\Ingreso\CertifiedAreaDistribution;
 use App\Services\Ingreso\CertifiedExternalGrades;
 use App\Services\Ingreso\ClosedGradeAuthorizations;
 use App\Services\Ingreso\GradeSourceDecisions;
+use App\Services\Ingreso\InternalEquivalences;
 use App\Services\Ingreso\PendingCertificates;
 use App\Services\Ingreso\EntryAssessments;
 use App\Services\Ingreso\EarlyPromotions;
@@ -27,6 +30,9 @@ use App\Services\Ingreso\EnrollmentMovementEvidence;
 use App\Services\Ingreso\EnrollmentSubmission;
 use App\Services\Ingreso\EnrollmentTrajectory;
 use App\Services\Ingreso\SplitPeriodGrades;
+use App\Services\Ingreso\StudyCertificates;
+use App\Services\Ingreso\FinalGradeCertificates;
+use App\Services\Ingreso\TeacherEquivalences;
 use App\Services\SchoolMail;
 use App\Support\Audit\AuditLogger;
 use App\Support\OpaqueUrlToken;
@@ -113,15 +119,53 @@ final class EnrollmentRosterController extends Controller
         $profile = DB::table('ingreso_perfiles')->where('estudiante_id', $enrollment->estudiante_id)->first();
         AuditLogger::tenant($request->user(), 'READ', 'matricula', (string) $enrollment->id);
 
+        $history = $trajectory->details($enrollment, $request->user());
         return response()->json(['data' => [...$this->present($enrollment),
-            'trayectoria' => [...$trajectory->details($enrollment, $request->user()),
+            'constancias_estudio' => app(StudyCertificates::class)->details($enrollment, $request->user(), $history['version']),
+            'certificados_finales' => app(FinalGradeCertificates::class)->details($enrollment, $request->user()),
+            'trayectoria' => [...$history,
                 'promocion_anticipada' => app(EarlyPromotions::class)->details($enrollment, $request->user())],
             'ver_consolidaciones' => $request->user()->canAny([EntryAssessments::REGISTER, EntryAssessments::APPROVE]) && SplitPeriodGrades::active([$enrollment->id])->exists(),
             'ver_valoraciones_ingreso' => $request->user()->canAny([EntryAssessments::REGISTER, EntryAssessments::APPROVE]),
             'ver_definitivas_externas' => CertifiedExternalGrades::visible($request->user()),
+            'ver_equivalencias_internas' => $request->user()->can(InternalEquivalences::APPROVE) && $history['movimientos']->isNotEmpty(),
             'ver_autorizaciones_cierre' => ClosedGradeAuthorizations::visible($request->user()),
             'datos' => $application?->datos ?? ($profile ? json_decode($profile->datos, true) : []),
             'documentos' => $application ? $this->intake->present($application)['documentos'] : []]]);
+    }
+
+    public function issueStudyCertificate(Request $request, string $token, StudyCertificates $certificates)
+    {
+        $this->permit($request);
+        abort_unless($request->user()->can(StudyCertificates::ISSUE), 403);
+        $enrollment = $this->intake->resolve('matricula', $token, Matricula::query());
+        $data = $request->validate(['version' => 'required|integer|min:0']);
+        $certificates->issue($enrollment, $request->user(), (int) $data['version']);
+        return response()->noContent();
+    }
+
+    public function downloadStudyCertificate(Request $request, string $token, string $document, StudyCertificates $certificates)
+    {
+        $this->permit($request);
+        $enrollment = $this->intake->resolve('matricula', $token, Matricula::query());
+        return $certificates->download($enrollment, $document, $request->user());
+    }
+
+    public function issueFinalGradeCertificate(Request $request, string $token, FinalGradeCertificates $certificates)
+    {
+        $this->permit($request);
+        abort_unless($request->user()->can(FinalGradeCertificates::ISSUE), 403);
+        $enrollment = $this->intake->resolve('matricula', $token, Matricula::query());
+        $data = $request->validate(['version' => 'required|integer|min:1']);
+        $certificates->issue($enrollment, $request->user(), (int) $data['version']);
+        return response()->noContent();
+    }
+
+    public function downloadFinalGradeCertificate(Request $request, string $token, string $document, FinalGradeCertificates $certificates)
+    {
+        $this->permit($request);
+        $enrollment = $this->intake->resolve('matricula', $token, Matricula::query());
+        return $certificates->download($enrollment, $document, $request->user());
     }
 
     public function recommendPromotion(Request $request, string $token, EarlyPromotions $promotions)
@@ -258,6 +302,23 @@ final class EnrollmentRosterController extends Controller
         $student = $this->intake->resolve('matricula', $token, Matricula::query());
         $data = $request->validate([...$this->consolidationRules(), 'motivo' => 'required|string|max:1500']);
         $service->approve($student, $result, $data, $request->user());
+        return response()->noContent();
+    }
+
+    public function internalEquivalences(Request $request, string $token, InternalEquivalences $service)
+    {
+        $this->permit($request);
+        abort_unless($request->user()->can(InternalEquivalences::APPROVE), 403);
+        return response()->json($service->details($this->intake->resolve('matricula', $token, Matricula::query())));
+    }
+
+    public function approveInternalEquivalence(Request $request, string $token, string $result, InternalEquivalences $service)
+    {
+        $this->permit($request);
+        abort_unless($request->user()->can(InternalEquivalences::APPROVE), 403);
+        $data = $request->validate(['origen_token' => 'required|string|size:24', 'huella' => 'required|string|size:64',
+            'motivo' => 'required|string|max:1500', 'valor' => 'prohibited']);
+        $service->approve($this->intake->resolve('matricula', $token, Matricula::query()), $result, $data, $request->user());
         return response()->noContent();
     }
 
@@ -410,13 +471,73 @@ final class EnrollmentRosterController extends Controller
         return response()->noContent();
     }
 
+    private function teacherContext(Request $request, string $token, string $assignment): array
+    {
+        $this->intake->requirePlan();
+        abort_unless($request->user()->can(CertifiedExternalGrades::PROPOSE), 403);
+        $assigned = $this->intake->resolve('asignacion-docente', $assignment, AsignacionDocente::where('docente_id', $request->user()->id));
+        $student = $this->intake->resolve('matricula', $token, Matricula::where('grupo_id', $assigned->grupo_id)
+            ->where('ano_lectivo_id', $assigned->ano_lectivo_id)->where('estado', 'activa'));
+        return [$student, $assigned];
+    }
+
+    public function teacherExternalGrades(Request $request, string $token, string $assignment, CertifiedExternalGrades $grades)
+    {
+        [$student, $assigned] = $this->teacherContext($request, $token, $assignment);
+        return response()->json($grades->details($student, $request->user(), $assigned));
+    }
+
+    public function downloadTeacherCertificate(Request $request, string $token, string $assignment, string $document)
+    {
+        [$student, $assigned] = $this->teacherContext($request, $token, $assignment);
+        $certificate = DB::table(CertifiedExternalGrades::CERTIFICATES)->where('matricula_id', $student->id)->where('archivo_token', $document)->firstOrFail();
+        $rows = DB::table(CertifiedExternalGrades::RESULTS)->where('matricula_id', $student->id)->where('certificado_id', $certificate->id);
+        abort_unless(TeacherEquivalences::forSubject($rows, $assigned)->exists(), 404);
+        return $this->downloadGradeEvidence($request, $student, $document, 'matricula_certificado_externo');
+    }
+
+    public function proposeExternalGrade(Request $request, string $token, string $assignment, string $result, TeacherEquivalences $proposals)
+    {
+        [$student, $assigned] = $this->teacherContext($request, $token, $assignment);
+        $data = $request->validate([...$this->equivalenceRules(), 'anterior_token' => 'nullable|string|size:24']);
+        $proposals->propose($student, $assigned, $result, $data, $request->user());
+        return response()->noContent();
+    }
+
+    public function reviewTeacherProposal(Request $request, string $token, string $result, string $proposal, TeacherEquivalences $proposals)
+    {
+        $this->permit($request);
+        abort_unless($request->user()->can(CertifiedExternalGrades::APPROVE), 403);
+        $data = $request->validate(['decision' => 'required|in:aprobada,devuelta',
+            'motivo' => 'nullable|required_if:decision,devuelta|string|max:1500']);
+        $student = $this->intake->resolve('matricula', $token, Matricula::query());
+        $proposals->decide($student, $result, $proposal, $data, $request->user());
+        return response()->noContent();
+    }
+
+    private function equivalenceRules(): array
+    {
+        return ['materia_token' => 'required|string|size:24', 'periodo_token' => 'required|string|size:24',
+            'version_escala' => 'required|string|size:64', 'valor' => ['nullable', 'regex:/^-?\d{1,8}(?:\.\d{1,4})?$/D'],
+            'opcion_token' => 'nullable|string|size:24', 'criterio' => 'required|string|max:1500'];
+    }
+
+    public function distributeExternalArea(Request $request, string $token, string $result, CertifiedAreaDistribution $areas)
+    {
+        $this->permit($request);
+        abort_unless($request->user()->can(CertifiedExternalGrades::APPROVE), 403);
+        $data = $request->validate(['materias' => 'required|array|list|min:2|max:100',
+            'materias.*' => 'required|string|size:24|distinct:strict', 'periodo_token' => 'required|string|size:24']);
+        $areas->distribute($this->intake->resolve('matricula', $token, Matricula::query()), $result, $data, $request->user());
+
+        return response()->noContent();
+    }
+
     public function approveExternalGrade(Request $request, string $token, string $result, CertifiedExternalGrades $grades)
     {
         $this->permit($request);
         abort_unless($request->user()->can(CertifiedExternalGrades::APPROVE), 403);
-        $data = $request->validate(['materia_token' => 'required|string|size:24', 'periodo_token' => 'required|string|size:24',
-            'version_escala' => 'required|string|size:64', 'valor' => ['nullable', 'regex:/^-?\d{1,8}(?:\.\d{1,4})?$/D'],
-            'opcion_token' => 'nullable|string|size:24', 'criterio' => 'required|string|max:1500']);
+        $data = $request->validate($this->equivalenceRules());
         $grades->approve($this->intake->resolve('matricula', $token, Matricula::query()), $result, $data, $request->user());
 
         return response()->noContent();
