@@ -10,6 +10,7 @@ use App\Models\Academico\DatosInstitucionales;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
 use App\Models\Academico\PromocionAcademica;
+use App\Models\Academico\RecuperacionAcademica;
 use App\Services\Ingreso\CertifiedExternalGrades;
 use App\Services\Ingreso\EntryAssessments;
 use App\Services\Ingreso\GradeSourceDecisions;
@@ -189,6 +190,9 @@ final class BulletinIssueService
                     'fuente' => $this->gradeSource($basis), 'resultado_token' => $basis['equivalencia_token'] ?? $choice['resultado_token'] ?? null,
                     'eleccion' => $choice,
                 ];
+                if (isset($grade['recuperacion_token'])) {
+                    $snapshot['asignaturas'][$index]['definitivas_periodo']['periodo:'.$id]['recuperacion_token'] = $grade['recuperacion_token'];
+                }
             }
         }
         return ['snapshot' => $snapshot, 'huella' => $fingerprint, 'logo' => $logo];
@@ -196,12 +200,54 @@ final class BulletinIssueService
 
     public function correctedGrades(Matricula $enrollment, array $previous, array $current): array
     {
+        $recovered = $this->supersededRecoveryChanges($enrollment, $previous, $current);
+        $revisions = [...$this->changesBySource($enrollment, $previous, $current, 'equivalencia_token', CertifiedExternalGrades::RESULTS),
+            ...$this->changesBySource($enrollment, $previous, $current, 'valoracion_token', EntryAssessments::TABLE)];
         return [
             ...$this->periodSourceChanges($previous, $current),
             ...$this->annualSourceChanges($previous, $current),
-            ...$this->changesBySource($enrollment, $previous, $current, 'equivalencia_token', CertifiedExternalGrades::RESULTS),
-            ...$this->changesBySource($enrollment, $previous, $current, 'valoracion_token', EntryAssessments::TABLE),
+            ...array_values(array_filter($revisions, fn ($r) => !isset($recovered[$r['equivalencia_token'] ?? $r['valoracion_token']]))),
+            ...array_values($recovered),
         ];
+    }
+
+    /** Compare the effective grade printed on the issued bulletin, including its specific recovery attempt. */
+    private function supersededRecoveryChanges(Matricula $student, array $previous, array $current): array
+    {
+        $final = $current['contexto'] === 'final';
+        $byAttempt = [];
+        foreach ($previous['asignaturas'] as $subject) {
+            $terms = $final ? ($subject['definitivas_periodo'] ?? []) : [$subject['resultado']];
+            foreach ($terms as $term) {
+                if (isset($term['recuperacion_token'])) {
+                    $byAttempt[$term['recuperacion_token']] = ['nota' => $term['valoracion']['nombre'] ?? $term['valor'] ?? $term['display_value'],
+                        'anual' => $subject['resultado']['display_value']];
+                }
+            }
+        }
+        if (!$byAttempt) {
+            return [];
+        }
+        $archived = RecuperacionAcademica::where('matricula_id', $student->id)->where('estado', 'sustituida')
+            ->get()->groupBy(fn ($r) => $r->rectificacion['resultado_token']);
+        $changes = [];
+        foreach ($current['asignaturas'] as $subject) {
+            foreach ($subject['periodos_reconocidos'] ?? [] as $result) {
+                $key = isset($result['valoracion_token']) ? 'valoracion_token' : 'equivalencia_token';
+                foreach ($archived->get($result[$key] ?? '', collect()) as $attempt) {
+                    $old = $byAttempt[OpaqueUrlToken::for('recuperacion-academica', $attempt->id)] ?? null;
+                    if (!$old) {
+                        continue;
+                    }
+                    $token = $result[$key];
+                    $changes[$token] = ['materia' => $subject['nombre'], 'periodo' => $result['periodo'], $key => $token,
+                        'anterior' => $old['nota'], 'vigente' => $final ? $subject['definitivas_periodo']['periodo:'.$attempt->periodo_id]['valor']
+                            : ($subject['resultado']['valoracion']['nombre'] ?? $subject['resultado']['display_value']),
+                        ...($final ? ['anual_anterior' => $old['anual'], 'anual_vigente' => $subject['resultado']['display_value']] : [])];
+                }
+            }
+        }
+        return $changes;
     }
 
     private function periodSourceChanges(array $previous, array $current): array

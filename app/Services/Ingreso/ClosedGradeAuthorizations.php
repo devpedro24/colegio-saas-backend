@@ -7,7 +7,7 @@ namespace App\Services\Ingreso;
 use App\Models\Academico\AnoLectivo;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
-use App\Models\Academico\RecuperacionAcademica;
+use App\Services\AcademicRecoveryService;
 use App\Models\User;
 use App\Services\GradebookService;
 use App\Services\RecognizedPeriodGrades;
@@ -68,6 +68,7 @@ final class ClosedGradeAuthorizations
                     'escala_rectificacion' => $correction && $pending ? Arr::only($current['siee'], ['nombre','minimo','maximo','decimales','opciones']) : null,
                     'puede_autorizar_rectificacion' => $canAuthorize && $active && $form['escala'] !== null && $r->estado_periodo === Periodo::ESTADO_CERRADO
                         && $r->valoracion_id !== null && !$pendingTargets->contains($r->valoracion_id),
+                    'incluye_recuperacion' => isset($original['recuperacion_token']),
                     'anterior' => $original['display_value'] ?? null, 'registrada' => $recorded['categoria'] ?? $recorded['valor'] ?? null,
                     'puede_revocar' => $pending && $active && $canAuthorize,
                     'puede_registrar' => $pending && $active && $r->responsable_id === $actor->id && $actor->can($correction ? EntryAssessments::RECTIFY : EntryAssessments::REGISTER)
@@ -88,13 +89,17 @@ final class ClosedGradeAuthorizations
         $occupied = RecognizedPeriodGrades::forEnrollments([$student->id], $subject, $period)->get($student->id, $subject, $period);
         abort_if($occupied || DB::table(EntryAssessments::TABLE)->where('matricula_id', $student->id)->where('materia_id', $subject)
             ->where('periodo_id', $period)->exists(), 409, 'Esta materia y periodo ya tienen un trámite académico. Revísalo en la ficha.');
-        abort_if(RecuperacionAcademica::join('asignaciones_docentes as s', 's.id', '=', 'asignacion_id')
-            ->where('matricula_id', $student->id)->where('s.materia_id', $subject)->where('periodo_id', $period)
-            ->where('recuperaciones_academicas.estado', '!=', 'anulada')->exists(), 409, 'Revisa primero la recuperación del estudiante.');
+        $recovery = AcademicRecoveryService::forCorrection($student, $subject, $period);
         $row = collect(app(GradebookService::class)->report($student)['asignaturas'])->firstWhere('materia_id', $subject);
         $grade = collect($row['periodos'] ?? [])->firstWhere('periodo_id', $period);
-        abort_if(!$grade || isset($grade['resultado_original']), 409, 'Revisa el currículo o la recuperación vigente antes de incorporar una definitiva.');
-        return Arr::only($grade, ['estado','exact_value','display_value']);
+        abort_unless($grade, 409, 'Revisa el currículo antes de incorporar una definitiva.');
+        $before = Arr::only($grade, ['estado','exact_value','display_value']);
+        if ($recovery) {
+            $before['recuperacion_token'] = OpaqueUrlToken::for('recuperacion-academica', $recovery->id);
+            $before['version_recuperacion'] = $recovery->version;
+            $before['base_exacta'] = $grade['resultado_original']['exact_value'] ?? $grade['exact_value'] ?? null;
+        }
+        return $before;
     }
 
     public function authorize(Matricula $student, User $actor, array $data): void
@@ -178,13 +183,18 @@ final class ClosedGradeAuthorizations
                 'escala' => $scale['nombre'], 'opcion_token' => $data['opcion_token'] ?? null];
             $decision = [...$proposal, 'siee' => $scale, 'criterio' => $grant->motivo, 'responsable' => $actor->name, 'huella' => $hash];
             $now = now();
+            $resultToken = Str::random(24);
             $result = DB::table(EntryAssessments::TABLE)->insertGetId(['matricula_id' => $student->id, 'materia_id' => $subject->id,
-                'periodo_id' => $period->id, 'token' => Str::random(24), 'fecha_ingreso' => null, 'huella' => $hash,
+                'periodo_id' => $period->id, 'token' => $resultToken, 'fecha_ingreso' => null, 'huella' => $hash,
                 'registrador_id' => $actor->id, 'registrado_por' => $actor->name, 'registrado_en' => $now,
                 'motivo' => $grant->motivo, 'archivo_token' => $grant->archivo_token, 'archivo_nombre' => $grant->archivo_nombre,
                 'propuesta' => json_encode($proposal, JSON_THROW_ON_ERROR), 'decision' => json_encode($decision, JSON_THROW_ON_ERROR),
                 'aprobador_id' => $actor->id, 'aprobado_en' => $now]);
             DB::table(self::TABLE)->where('id', $grant->id)->update(['valoracion_id' => $result]);
+            if (isset($before['recuperacion_token'])) {
+                $recovery = AcademicRecoveryService::forCorrection($student, $subject->id, $period->id);
+                AcademicRecoveryService::supersede($recovery, $resultToken, 'valoracion', 0, $grade, $actor, $grant->motivo);
+            }
             AuditLogger::tenant($actor, 'APPROVE', 'autorizacion_definitiva_cerrada', $token, $before,
                 [...$grade, 'soporte' => $grant->archivo_token, 'materia' => $subject->nombre, 'periodo' => $period->nombre], $grant->motivo);
         });

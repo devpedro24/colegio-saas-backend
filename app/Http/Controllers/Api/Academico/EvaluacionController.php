@@ -15,11 +15,13 @@ use App\Models\Academico\Grupo;
 use App\Models\Academico\Materia;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
+use App\Models\Academico\RecuperacionAcademica;
 use App\Models\User;
 use App\Services\AcademicPlanAccess;
 use App\Services\EscalaVisualService;
 use App\Services\FlexibleGradingService;
 use App\Services\GradebookService;
+use App\Services\Ingreso\CertifiedExternalGrades;
 use App\Services\RecognizedPeriodGrades;
 use App\Services\SieeConfiguration;
 use App\Support\Audit\AuditLogger;
@@ -110,8 +112,13 @@ class EvaluacionController extends Controller
             $enrollments = $this->paginateAcademic($enrollmentQuery->orderByDesc('id'), $request,
                 ['*'], 'matriculas_page', 'matriculas_per_page');
         }
-        $failedEnrollments = $view === 'boletines' && $user->can('notas.gestionar_nivelaciones')
+        $canReadRecoveries = $view === 'boletines' && $user->can('notas.gestionar_nivelaciones');
+        $failedEnrollments = $canReadRecoveries
             ? array_fill_keys($this->book->failedEnrollmentIds($enrollments->getCollection()), true) : [];
+        $recoveryHistory = $canReadRecoveries ? RecuperacionAcademica::whereIn('matricula_id', $enrollments->getCollection()->pluck('id'))
+            ->when(app(\App\Services\AcademicRecoveryService::class)->requiresAssignment($user),
+                fn ($q) => $q->whereHas('asignacion', fn ($a) => $a->where('docente_id', $user->id)))
+            ->distinct()->pluck('matricula_id')->flip() : collect();
         $availableStudents = $canEnroll && ($enrollmentView || $view === null) ? User::role('estudiante')->where('status', 'active')
             ->when($yearId, fn ($q) => $q->whereNotIn('id', Matricula::where('ano_lectivo_id', $yearId)
                 ->where('estado', 'activa')->select('estudiante_id')))
@@ -149,6 +156,7 @@ class EvaluacionController extends Controller
                     ...PublicEval::enrollment($enrollment),
                     'nombre_lista' => StudentRosterName::display($enrollment->estudiante->name),
                     'tiene_resultados_reprobados' => isset($failedEnrollments[$enrollment->id]),
+                    'tiene_historial_recuperaciones' => $recoveryHistory->has($enrollment->id),
                 ]),
                 'pagination' => ['asignaciones' => $this->paginationMeta($assignments), 'matriculas' => $this->paginationMeta($enrollments)],
                 'selected_asignacion' => $selectedAssignment ? PublicEval::assignment($selectedAssignment) : null,
@@ -179,7 +187,8 @@ class EvaluacionController extends Controller
             'matriculas' => $enrollments->getCollection()
                 ->map(fn (Matricula $enrollment) => [...$enrollment->toArray(), 'url_token' => OpaqueUrlToken::for('matricula', $enrollment->id),
                     'nombre_lista' => StudentRosterName::display($enrollment->estudiante->name),
-                    'tiene_resultados_reprobados' => isset($failedEnrollments[$enrollment->id])]),
+                    'tiene_resultados_reprobados' => isset($failedEnrollments[$enrollment->id]),
+                    'tiene_historial_recuperaciones' => $recoveryHistory->has($enrollment->id)]),
             'pagination' => ['asignaciones' => $this->paginationMeta($assignments), 'matriculas' => $this->paginationMeta($enrollments)],
             'selected_asignacion' => $selectedAssignment ? [...$selectedAssignment->toArray(), 'url_token' => OpaqueUrlToken::for('asignacion-docente', $selectedAssignment->id)] : null,
             'selected_matricula' => $selectedEnrollment ? [...$selectedEnrollment->toArray(), 'url_token' => OpaqueUrlToken::for('matricula', $selectedEnrollment->id)] : null,
@@ -266,7 +275,8 @@ class EvaluacionController extends Controller
                         || app(AcademicPlanAccess::class)->preinformes()),
                 'requiere_motivo' => $this->book->requiresReason($request->user(), $assignment),
                 'permisos' => collect(['crear', 'editar', 'eliminar'])->mapWithKeys(fn ($action) => [$action => $request->user()->can('notas.actividades.'.$action)])
-                    ->put('configurar', $request->user()->can('notas.planilla.configurar')),
+                    ->put('configurar', $request->user()->can('notas.planilla.configurar'))
+                    ->put('proponer_equivalencias', $assignment->docente_id == $request->user()->id && $request->user()->can(CertifiedExternalGrades::PROPOSE)),
                 'secciones' => app(FlexibleGradingService::class)->sections($period, $components),
                 'usa_preinformes' => (bool) ($period->configuracion_notas['usar_preinformes'] ?? false),
                 'modo_preinformes' => $period->configuracion_notas['modo'] ?? null,

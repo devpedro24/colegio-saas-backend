@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
 /** One approved equivalence per enrollment, destination subject and real period. */
 final class RecognizedPeriodGrades
 {
-    private function __construct(private Collection $results) {}
+    private function __construct(private Collection $results, private array $selectedSources) {}
 
     public static function approved(iterable $enrollments, ?int $subject = null, ?int $period = null): Builder
     {
@@ -42,6 +42,11 @@ final class RecognizedPeriodGrades
         $transfers = GradeTransferResults::active($enrollments, $subject, $period)
             ->when($group !== null, fn ($q) => $q->where('m.grupo_destino_id', $group))->get()->mapWithKeys(function ($row) {
                 $grade = $row->resultado ? json_decode($row->resultado, true, flags: JSON_THROW_ON_ERROR) : null;
+                // The academic report needs the grade; reviewer and reason belong to the enrollment file.
+                if (isset($grade['equivalencia_interna'])) {
+                    $grade['materia_origen'] = $grade['equivalencia_interna']['origen'];
+                    unset($grade['equivalencia_interna']);
+                }
                 return [self::key($row->matricula_id, $row->materia_id, $row->periodo_id) => $grade
                     ? [...$grade, 'origen' => 'traslado', 'traslado_token' => $row->token]
                     : ['estado' => 'pendiente', 'origen' => 'pendiente_traslado', 'motivo' => $row->motivo]];
@@ -70,12 +75,18 @@ final class RecognizedPeriodGrades
         $effective = $rows->mapWithKeys(fn ($r) => [
             self::key($r->matricula_id, $r->materia_id, $r->periodo_id) => self::approvedResult($r),
         ]);
+        $selectedSources = [];
         foreach ($rows as $row) {
             if ($choices->has($row->token)) {
-                $effective->put(self::key($row->matricula_id, $row->materia_id, $row->periodo_id), $choices[$row->token]['resultado']);
+                $key = self::key($row->matricula_id, $row->materia_id, $row->periodo_id);
+                $choice = $choices[$row->token];
+                $effective->put($key, $choice['resultado']);
+                if (!$choice['comparacion']['historica'] && $choice['comparacion']['fuente'] !== null) {
+                    $selectedSources[$key] = $choice['comparacion']['fuente'];
+                }
             }
         }
-        return new self($transfers->replace($splits)->replace($pending)->replace($effective));
+        return new self($transfers->replace($splits)->replace($pending)->replace($effective), $selectedSources);
     }
 
     public static function approvedResult(object $row): array
@@ -100,13 +111,27 @@ final class RecognizedPeriodGrades
         return $this->results->get(self::key($enrollment, $subject, $period));
     }
 
+    public static function profileToken(int $enrollment, int $subject, int $period): string
+    {
+        return OpaqueUrlToken::for('resultado-perfil', self::key($enrollment, $subject, $period));
+    }
+
     public static function studentSummary(User $student): Collection
     {
         $enrollments = Matricula::conAccesoEstudiantil()->where('estudiante_id', $student->id)->pluck('id');
         if ($enrollments->isEmpty()) {
             return collect();
         }
-        $results = self::forEnrollments($enrollments)->results;
+        $recognized = self::forEnrollments($enrollments);
+        $results = $recognized->results;
+        $areaSubjects = DB::table('matricula_definitivas_externas')->whereIn('matricula_id', $enrollments)
+            ->whereNotNull('origen_area_id')->whereNull('aprobado_en')->get(['matricula_id', 'materia_id', 'periodo_id']);
+        foreach ($areaSubjects as $row) {
+            $key = self::key($row->matricula_id, $row->materia_id, $row->periodo_id);
+            if (!$results->has($key)) {
+                $results->put($key, ['estado' => 'pendiente', 'origen' => 'pendiente_equivalencia']);
+            }
+        }
         // An entry assessment can await approval even without a certificate or a group movement.
         $awaiting = DB::table(EntryAssessments::TABLE)->whereIn('matricula_id', $enrollments)
             ->whereNotNull('fecha_ingreso')->whereNull('resultado_traslado_id')->whereNull('aprobado_en')
@@ -118,9 +143,11 @@ final class RecognizedPeriodGrades
             }
         }
 
-        $rows = $results->map(function (array $grade, string $key) {
-            [, $subject, $period] = explode(':', $key);
-            return ['token' => OpaqueUrlToken::for('resultado-perfil', $key), 'subject' => $subject, 'period' => $period,
+        $rows = $results->map(function (array $grade, string $key) use ($recognized) {
+            [$enrollment, $subject, $period] = array_map('intval', explode(':', $key));
+            return ['token' => self::profileToken($enrollment, $subject, $period), 'subject' => $subject, 'period' => $period,
+                'materia_origen' => $grade['materia_origen'] ?? null,
+                'fuente_elegida' => $recognized->selectedSources[$key] ?? null,
                 'estado' => $grade['estado'], 'origen' => ($grade['certificado_recibido'] ?? false) ? 'pendiente_equivalencia' : $grade['origen'],
                 'nota' => $grade['estado'] === 'calculado' ? ($grade['categoria_reconocida'] ?? $grade['display_value']) : null];
         });
@@ -131,6 +158,8 @@ final class RecognizedPeriodGrades
         return $rows->map(function ($row) use ($subjects, $periods) {
             $period = $periods[$row['period']];
             return ['token' => $row['token'], 'ano' => $period->ano, 'materia' => $subjects[$row['subject']], 'periodo' => $period->nombre,
+                ...($row['materia_origen'] === null ? [] : ['materia_origen' => $row['materia_origen']]),
+                ...($row['fuente_elegida'] === null ? [] : ['fuente_elegida' => $row['fuente_elegida']]),
                 'origen' => $row['origen'], 'estado' => $row['estado'], 'nota' => $row['nota'], 'inicio' => $period->fecha_inicio, 'orden' => $period->orden];
         })->sortBy([['inicio', 'desc'], ['materia', 'asc'], ['orden', 'asc']])->values()
             ->map(fn ($row) => \Illuminate\Support\Arr::except($row, ['inicio', 'orden']));

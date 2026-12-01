@@ -597,7 +597,7 @@ final class GradebookService
 
     private function applyRecovery(array $original, ?RecuperacionAcademica $recovery, array $config): array
     {
-        if (! $recovery) {
+        if (! $recovery || ($recovery->fuente_origen !== null && $recovery->fuente_origen !== AcademicRecoveryService::source($original))) {
             return $original;
         }
         if (($original['exact_value'] ?? null) !== $recovery->valor_original_exacto) {
