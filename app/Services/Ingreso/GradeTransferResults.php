@@ -8,6 +8,7 @@ use App\Models\Academico\Grupo;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
 use App\Services\GradebookService;
+use App\Support\OpaqueUrlToken;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
@@ -30,7 +31,7 @@ final class GradeTransferResults
             ->select('t.*', 'm.matricula_id', 'm.fecha_efectiva');
     }
 
-    private function sourceSubjects(Matricula $enrollment, int $groupId): Collection
+    public function sourceSubjects(Matricula $enrollment, int $groupId): Collection
     {
         $source = clone $enrollment;
         $source->grupo_id = $groupId;
@@ -56,6 +57,8 @@ final class GradeTransferResults
         if ($periods->isEmpty() || $curriculum->isEmpty()) {
             return [];
         }
+        $destinationTokens = $curriculum->merge(DB::table('asignaciones_docentes')->where('grupo_id', $destination->id)
+            ->where('ano_lectivo_id', $year)->pluck('materia_id'))->unique()->map(fn ($id) => OpaqueUrlToken::for('materia', $id));
         $reports = [];
         $rows = [];
         foreach ($periods as $period) {
@@ -67,7 +70,8 @@ final class GradeTransferResults
             foreach ($curriculum as $subject) {
                 $target = ['token' => Str::random(24), 'grupo_origen_id' => $sourceGroup, 'materia_id' => $subject, 'periodo_id' => $period->id];
                 $carried = $previous->get($subject.':'.$period->id);
-                if ($carried && $carried->grupo_origen_id === $sourceGroup) {
+                $internalSource = $carried?->resultado ? (json_decode($carried->resultado, true)['equivalencia_interna']['origen_token'] ?? null) : null;
+                if ($carried && $carried->grupo_origen_id === $sourceGroup && !($internalSource && $destinationTokens->contains($internalSource))) {
                     $rows[] = [...$target, 'resultado' => $carried->resultado, 'motivo' => $carried->motivo];
                     continue;
                 }

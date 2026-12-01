@@ -93,7 +93,8 @@ final class PendingCertificates
                         409, 'Ya existe un seguimiento para esta materia y periodo.');
                     continue;
                 }
-                abort_if($existing?->resultado_id !== null, 409, 'Este periodo ya tiene un resultado certificado para revisar.');
+                abort_if($existing?->resultado_id !== null || DB::table(CertifiedExternalGrades::RESULTS)->where($key)->whereNotNull('origen_area_id')->exists(),
+                    409, 'Este periodo ya tiene un resultado certificado para revisar.');
                 abort_if(app(EntryAssessments::class)->priorGrades($student)->where('materia_id', $subject->id)->where('periodo_id', $period->id)->exists()
                     || DB::table(EntryAssessments::TABLE)->where($key)->exists()
                     || SplitPeriodGrades::active([$student->id], $subject->id, $period->id)->exists()

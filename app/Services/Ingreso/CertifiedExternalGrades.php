@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Ingreso;
 
+use App\Models\Academico\AsignacionDocente;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
 use App\Models\User;
+use App\Services\AcademicResultNotifications;
 use App\Services\RecognizedPeriodGrades;
 use App\Support\AcademicDecimal;
 use App\Support\Audit\AuditLogger;
@@ -20,6 +22,8 @@ final class CertifiedExternalGrades
     use RectifiesApprovedGrades;
 
     public const RECTIFICATION_RESOURCE = 'matricula_rectificacion_equivalencia';
+    private const RECTIFICATION_NOTICE = AcademicResultNotifications::CERTIFICATE_RECTIFIED;
+    public const PROPOSE = 'academico.matriculas.proponer_equivalencias';
     public const REGISTER = 'academico.matriculas.registrar_externas';
     public const APPROVE = 'academico.matriculas.aprobar_equivalencias';
     public const RECTIFY = 'academico.matriculas.rectificar_equivalencias';
@@ -39,28 +43,45 @@ final class CertifiedExternalGrades
         return hash('sha256', json_encode($values, JSON_THROW_ON_ERROR));
     }
 
-    public function details(Matricula $enrollment, User $actor): array
+    public function details(Matricula $enrollment, User $actor, ?AsignacionDocente $assignment = null): array
     {
-        $certificates = DB::table(self::CERTIFICATES)->where('matricula_id', $enrollment->id)->orderByDesc('id')->get();
-        $results = DB::table(self::RESULTS)->where('matricula_id', $enrollment->id)->orderBy('id')->get()->groupBy('certificado_id');
-        $choices = GradeSourceDecisions::comparisons(RecognizedPeriodGrades::approved([$enrollment->id])->get(), true);
-        $history = $this->rectificationHistory($enrollment);
+        $query = DB::table(self::RESULTS)->where('matricula_id', $enrollment->id);
+        $rows = ($assignment ? TeacherEquivalences::forSubject($query, $assignment) : $query)->orderBy('id')->get();
+        $results = $rows->groupBy('certificado_id');
+        $areaSources = DB::table(self::RESULTS)->where('matricula_id', $enrollment->id)
+            ->whereIn('id', $rows->pluck('origen_area_id')->filter()->unique())->get()->keyBy('id');
+        $destinations = DB::table('materias')->whereIn('id', $rows->whereNotNull('origen_area_id')->pluck('materia_id'))->pluck('nombre', 'id');
+        $certificates = DB::table(self::CERTIFICATES)->where('matricula_id', $enrollment->id)
+            ->when($assignment, fn ($q) => $q->whereIn('id', $results->keys()))->orderByDesc('id')->get();
+        $choices = $assignment ? collect() : GradeSourceDecisions::comparisons(RecognizedPeriodGrades::approved([$enrollment->id])->get(), true);
+        $history = $assignment ? collect() : $this->rectificationHistory($enrollment);
         $form = $this->context->form($enrollment);
+        $pending = PendingCertificates::details($enrollment);
+        if ($assignment) {
+            $subjectToken = OpaqueUrlToken::for('materia', $assignment->materia_id);
+            $form['materias'] = $form['materias']->where('token', $subjectToken)->values();
+            $pending = $pending->where('materia_token', $subjectToken)->whereIn('resultado_token', $rows->pluck('token'))->values();
+        }
         return [...$form, 'fecha_ingreso' => $this->context->entryDate($enrollment),
-            'puede_registrar' => $form['editable'] && $actor->can(self::REGISTER),
-            'puede_aprobar' => $form['editable'] && $actor->can(self::APPROVE),
-            'puede_elegir' => $form['editable'] && $actor->can(GradeSourceDecisions::CHOOSE),
-            'puede_rectificar' => $form['editable'] && $actor->can(self::RECTIFY),
-            'pendientes' => PendingCertificates::details($enrollment),
-            'responsables' => $form['editable'] && $actor->can(self::REGISTER) ? PendingCertificates::owners($actor)->orderBy('name')->get()
+            'puede_registrar' => !$assignment && $form['editable'] && $actor->can(self::REGISTER),
+            'puede_aprobar' => !$assignment && $form['editable'] && $actor->can(self::APPROVE),
+            'puede_elegir' => !$assignment && $form['editable'] && $actor->can(GradeSourceDecisions::CHOOSE),
+            'puede_rectificar' => !$assignment && $form['editable'] && $actor->can(self::RECTIFY),
+            'puede_proponer' => $assignment !== null && $form['editable'] && $form['materias']->isNotEmpty(),
+            'pendientes' => $pending,
+            'responsables' => !$assignment && $form['editable'] && $actor->can(self::REGISTER) ? PendingCertificates::owners($actor)->orderBy('name')->get()
                 ->map(fn ($u) => ['token' => OpaqueUrlToken::for('usuario', $u->id), 'nombre' => $u->name]) : [],
-            'responsables_valoracion' => $form['editable'] && $actor->can(self::APPROVE) ? PendingCertificates::owners($actor, EntryAssessments::REGISTER)
+            'responsables_valoracion' => !$assignment && $form['editable'] && $actor->can(self::APPROVE) ? PendingCertificates::owners($actor, EntryAssessments::REGISTER)
                 ->orderBy('name')->get()->map(fn ($u) => ['token' => OpaqueUrlToken::for('usuario', $u->id), 'nombre' => $u->name]) : [],
             'certificados' => $certificates->map(fn ($c) => [
                 ...Arr::only((array) $c, ['colegio_origen','grado_origen','escala_origen','fecha_ingreso','periodo_ingreso',
                     'archivo_token','archivo_nombre','registrado_por','registrado_en']),
                 'resultados' => $results->get($c->id, collect())->map(fn ($r) => [
-                    ...Arr::only((array) $r, ['token','materia_origen','periodo_origen','desde','hasta','valor_original','aprobado_en']),
+                    ...Arr::only((array) ($areaSources->get($r->origen_area_id) ?? $r), ['materia_origen','periodo_origen','desde','hasta','valor_original']),
+                    'token' => $r->token, 'aprobado_en' => $r->aprobado_en,
+                    'area_token' => $r->origen_area_id ? OpaqueUrlToken::for('area-certificada', $r->origen_area_id) : null,
+                    'materia_destino' => $r->origen_area_id ? $destinations->get($r->materia_id) : null,
+                    'propuestas' => TeacherEquivalences::present($r, $actor),
                     'version' => $r->version,
                     'eleccion' => $choices->get($r->token)['comparacion'] ?? null,
                     'rectificaciones' => $this->presentRectifications($history, $r),
@@ -134,9 +155,50 @@ final class CertifiedExternalGrades
         });
     }
 
-    public function approve(Matricula $enrollment, string $token, array $data, User $actor): void
+    /** Validate the same destination, scale and conflicts at proposal and approval time. */
+    public function evaluate(Matricula $locked, object $row, array $data): array
     {
-        DB::transaction(function () use ($enrollment, $token, $data, $actor) {
+        $certificate = DB::table(self::CERTIFICATES)->find($row->certificado_id);
+        $intake = app(EnrollmentIntake::class);
+        $subject = $intake->resolve('materia', $data['materia_token'], $this->context->subjects($locked));
+        $period = $intake->resolve('periodo', $data['periodo_token'], Periodo::where('ano_lectivo_id', $locked->ano_lectivo_id));
+        abort_unless($period->fecha_fin->toDateString() < $certificate->fecha_ingreso && $period->id !== $certificate->periodo_ingreso_id,
+            422, 'Selecciona un periodo local anterior al ingreso.');
+        abort_if($row->origen_area_id && ($subject->id !== $row->materia_id || $period->id !== $row->periodo_id),
+            409, 'La aprobación debe corresponder a la materia y al periodo asignados al área.');
+        $linked = DB::table(PendingCertificates::TABLE)->where('matricula_id', $locked->id)->where('resultado_id', $row->id)->first();
+        abort_if($linked && ($linked->materia_id !== $subject->id || $linked->periodo_id !== $period->id),
+            409, 'La equivalencia debe corresponder a la materia y periodo en seguimiento.');
+        $target = $this->availableDestination($row, $subject->id, $period->id);
+        $scale = $this->context->scale($locked);
+        abort_unless(hash_equals($scale['version'], $data['version_escala']), 409, 'La escala o el grupo cambió. Actualiza la ficha para revisar el criterio.');
+        $grade = $this->context->grade($data, $scale);
+        $decision = ['materia' => $subject->nombre, 'periodo' => $period->nombre, ...$grade, 'criterio' => $data['criterio'],
+            'siee' => $scale];
+        return [$decision, $subject, $period, $target, $certificate];
+    }
+
+    /** Resolve conflicts identically when reserving a subject and when approving its grade. */
+    public function availableDestination(object $row, int $subject, int $period): ?object
+    {
+        $key = ['matricula_id' => $row->matricula_id, 'materia_id' => $subject, 'periodo_id' => $period];
+        abort_if(DB::table(self::RESULTS)->where($key)->where('id', '<>', $row->id)->exists(), 409, 'Esta materia y periodo ya tienen una equivalencia registrada.');
+        abort_if(SplitPeriodGrades::active([$row->matricula_id], $subject, $period)->exists(), 409, 'Este periodo se resuelve mediante la consolidación por cambio de grupo.');
+        abort_if(GradeTransferResults::active([$row->matricula_id], $subject, $period)->whereNotNull('t.resultado')->exists(),
+            409, 'El periodo ya tiene una definitiva del grado anterior.');
+        $target = DB::table(PendingCertificates::TABLE)->where($key)->first();
+        if ($target?->certificado_revisado_id !== null) {
+            abort_if($target->certificado_revisado_id === $row->certificado_id ||
+                !DB::table(EntryAssessments::TABLE)->where($key)->whereNotNull('aprobado_en')->exists(), 409,
+                'El periodo se resuelve mediante una valoración con soporte.');
+        }
+        abort_if($target?->resultado_id !== null && $target->resultado_id !== $row->id, 409, 'El periodo está vinculado a otro resultado del certificado.');
+        return $target;
+    }
+
+    public function approve(Matricula $enrollment, string $token, array $data, User $actor, ?string $proposalToken = null): void
+    {
+        DB::transaction(function () use ($enrollment, $token, $data, $actor, $proposalToken) {
             $locked = $this->context->lockEnrollment($enrollment);
             $row = DB::table(self::RESULTS)->where('matricula_id', $locked->id)->where('token', $token)->first() ?? abort(404);
             $fingerprint = $this->hash([$data['materia_token'], $data['periodo_token'], $data['version_escala'],
@@ -145,32 +207,12 @@ final class CertifiedExternalGrades
                 abort_unless(json_decode($row->decision, true)['huella'] === $fingerprint, 409, 'La equivalencia ya fue aprobada.');
                 return;
             }
-            $certificate = DB::table(self::CERTIFICATES)->find($row->certificado_id);
-            $intake = app(EnrollmentIntake::class);
-            $subject = $intake->resolve('materia', $data['materia_token'], $this->context->subjects($locked));
-            $period = $intake->resolve('periodo', $data['periodo_token'], Periodo::where('ano_lectivo_id', $locked->ano_lectivo_id));
-            abort_unless($period->fecha_fin->toDateString() < $certificate->fecha_ingreso && $period->id !== $certificate->periodo_ingreso_id,
-                422, 'Selecciona un periodo local anterior al ingreso.');
-            abort_if(DB::table(self::RESULTS)->where('matricula_id', $locked->id)->where('materia_id', $subject->id)
-                ->where('periodo_id', $period->id)->exists(), 409, 'Esta materia y periodo ya tienen una equivalencia aprobada.');
-            abort_if(SplitPeriodGrades::active([$locked->id], $subject->id, $period->id)->exists(), 409, 'Este periodo se resuelve mediante la consolidación por cambio de grupo.');
-            abort_if(GradeTransferResults::active([$locked->id], $subject->id, $period->id)->whereNotNull('t.resultado')->exists(),
-                409, 'El periodo ya tiene una definitiva del grado anterior.');
-            $assessed = DB::table(EntryAssessments::TABLE)->where('matricula_id', $locked->id)->where('materia_id', $subject->id)
-                ->where('periodo_id', $period->id)->whereNotNull('aprobado_en')->exists();
-            $pending = DB::table(PendingCertificates::TABLE)->where('matricula_id', $locked->id);
-            $linked = (clone $pending)->where('resultado_id', $row->id)->first();
-            abort_if($linked && ($linked->materia_id !== $subject->id || $linked->periodo_id !== $period->id),
-                409, 'La equivalencia debe corresponder a la materia y periodo en seguimiento.');
-            $target = (clone $pending)->where('materia_id', $subject->id)->where('periodo_id', $period->id)->first();
-            abort_if($target?->certificado_revisado_id !== null && (!$assessed || $target->certificado_revisado_id === $row->certificado_id), 409, 'El periodo se resuelve mediante una valoración con soporte.');
-            abort_if($target && $target->resultado_id !== null && $target->resultado_id !== $row->id,
-                409, 'El periodo está vinculado a otro resultado del certificado.');
-            $scale = $this->context->scale($locked);
-            abort_unless(hash_equals($scale['version'], $data['version_escala']), 409, 'La escala o el grupo cambió. Actualiza la ficha para revisar el criterio.');
-            $grade = $this->context->grade($data, $scale);
-            $decision = ['materia' => $subject->nombre, 'periodo' => $period->nombre, ...$grade, 'criterio' => $data['criterio'], 'responsable' => $actor->name,
-                'siee' => $scale, 'huella' => $fingerprint];
+            $pending = TeacherEquivalences::pending($row);
+            if ($pending) {
+                abort_unless(in_array($proposalToken, array_column($pending, 'token'), true), 409, 'Revisa la propuesta docente pendiente en el expediente.');
+            }
+            [$decision, $subject, $period, $target, $certificate] = $this->evaluate($locked, $row, $data);
+            $decision += ['responsable' => $actor->name, 'huella' => $fingerprint];
             DB::table(self::RESULTS)->where('id', $row->id)->update(['periodo_id' => $period->id, 'materia_id' => $subject->id,
                 'decision' => json_encode($decision, JSON_THROW_ON_ERROR), 'aprobador_id' => $actor->id, 'aprobado_en' => now()]);
             GradeSourceDecisions::capture(DB::table(self::RESULTS)->find($row->id));
@@ -179,7 +221,8 @@ final class CertifiedExternalGrades
             }
             AuditLogger::tenant($actor, 'UPDATE', 'matricula_equivalencia', (string) $locked->id, null,
                 ['resultado' => $token, 'certificado' => $certificate->archivo_token, 'materia' => $subject->nombre,
-                    'periodo' => $period->nombre, 'valor' => $decision['valor'], 'version_siee' => $scale['version']], $data['criterio']);
+                    'periodo' => $period->nombre, 'valor' => $decision['valor'], 'version_siee' => $decision['siee']['version']], $data['criterio']);
+            AcademicResultNotifications::publish($locked, AcademicResultNotifications::CERTIFICATE, $row->id, $row->token);
         });
     }
 }
