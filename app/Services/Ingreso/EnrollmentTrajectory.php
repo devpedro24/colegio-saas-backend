@@ -8,6 +8,7 @@ use App\Models\Academico\AnoLectivo;
 use App\Models\Academico\Grupo;
 use App\Models\Academico\Matricula;
 use App\Models\User;
+use App\Services\AcademicResultNotifications;
 use App\Services\GradebookService;
 use App\Support\Audit\AuditLogger;
 use App\Support\OpaqueUrlToken;
@@ -152,6 +153,7 @@ final class EnrollmentTrajectory
             AuditLogger::tenant($actor, 'UPDATE', 'matricula_trayectoria', (string) $enrollment->id,
                 ['grupo' => $originLabel], ['grupo' => $destinationLabel, 'fecha_efectiva' => $date, 'version' => $version + 1,
                     'rectifica_version' => $rectifies, 'periodos_materia_revisados' => count($results)], $data['motivo']);
+            AcademicResultNotifications::publish($enrollment, AcademicResultNotifications::GROUP_CHANGED, $id, 'grupo:'.($version + 1));
             return $id;
         });
     }

@@ -9,6 +9,7 @@ use App\Models\Academico\Grupo;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
 use App\Models\User;
+use App\Services\AcademicResultNotifications;
 use App\Services\GradebookService;
 use App\Services\RecognizedPeriodGrades;
 use App\Support\Audit\AuditLogger;
@@ -121,6 +122,7 @@ final class GradeSourceDecisions
                 'responsable' => $actor->name, 'registrado_en' => now()]);
             AuditLogger::tenant($actor, 'UPDATE', 'matricula_eleccion_definitiva', (string) $locked->id,
                 ['fuente' => $comparison['fuente']], [...$notes, 'fuente' => $data['fuente'], 'resultado' => $token, 'version' => $version], $reason);
+            AcademicResultNotifications::publish($locked, AcademicResultNotifications::SOURCE_CHOSEN, $row->id, $token.':eleccion:'.$version);
         });
     }
 }

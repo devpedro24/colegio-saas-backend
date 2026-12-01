@@ -7,6 +7,7 @@ namespace App\Services\Ingreso;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
 use App\Models\User;
+use App\Services\AcademicResultNotifications;
 use App\Support\Audit\AuditLogger;
 use App\Support\OpaqueUrlToken;
 use Illuminate\Database\Query\Builder;
@@ -21,6 +22,7 @@ final class EntryAssessments
     public const RECTIFY = 'academico.matriculas.rectificar_valoraciones';
     public const REVISIONS = 'matricula_rectificaciones_valoraciones';
     public const RECTIFICATION_RESOURCE = 'matricula_rectificacion_valoracion';
+    private const RECTIFICATION_NOTICE = AcademicResultNotifications::ASSESSMENT_RECTIFIED;
     public const RESULTS = self::TABLE;
     public const TABLE = 'matricula_valoraciones_ingreso';
     public const REGISTER = 'academico.matriculas.registrar_valoraciones';
@@ -206,6 +208,7 @@ final class EntryAssessments
             $decision = [...$this->resolveGrade($locked, $data), 'responsable' => $actor->name, 'criterio' => $data['criterio'], 'huella' => $fingerprint];
             DB::table(self::TABLE)->where('id', $row->id)->update(['decision' => json_encode($decision, JSON_THROW_ON_ERROR),
                 'aprobador_id' => $actor->id, 'aprobado_en' => now()]);
+            AcademicResultNotifications::publish($locked, AcademicResultNotifications::ASSESSMENT, $row->id, $row->token);
             AuditLogger::tenant($actor, 'APPROVE', 'matricula_valoracion_ingreso', (string) $locked->id, null,
                 ['valoracion' => $token, 'soporte' => $row->archivo_token, 'valor' => $decision['valor'], 'version_escala' => $data['version_escala']], $data['criterio']);
         });

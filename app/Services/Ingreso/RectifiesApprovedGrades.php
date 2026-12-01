@@ -6,6 +6,9 @@ namespace App\Services\Ingreso;
 
 use App\Models\Academico\Matricula;
 use App\Models\User;
+use App\Services\AcademicRecoveryService;
+use App\Services\AcademicResultNotifications;
+use App\Services\RecognizedPeriodGrades;
 use App\Support\Audit\AuditLogger;
 use App\Support\OpaqueUrlToken;
 use Illuminate\Support\Arr;
@@ -63,6 +66,21 @@ trait RectifiesApprovedGrades
     private function saveRevision(object $result, array $grade, User $actor, string $reason, string $fileToken, string $fileName, string $fingerprint): int
     {
         $previous = json_decode($result->decision, true, flags: JSON_THROW_ON_ERROR);
+        $enrollment = Matricula::findOrFail($result->matricula_id);
+        $recovery = AcademicRecoveryService::forCorrection($enrollment, $result->materia_id, $result->periodo_id);
+        if ($recovery) {
+            $source = $recovery->fuente_origen;
+            if ($source === null) {
+                // Older recoveries stored only the exact value. Identify their source before replacing it.
+                $basis = RecognizedPeriodGrades::forEnrollments([$result->matricula_id], $result->materia_id, $result->periodo_id)
+                    ->get($result->matricula_id, $result->materia_id, $result->periodo_id);
+                $source = $basis && ($basis['exact_value'] ?? null) === $recovery->valor_original_exacto ? AcademicRecoveryService::source($basis) : null;
+            }
+            if ($source === $result->token) {
+                AcademicRecoveryService::supersede($recovery, $result->token, $this instanceof EntryAssessments ? 'valoracion' : 'externa',
+                    $result->version + 1, $grade, $actor, $reason);
+            }
+        }
         $version = $result->version + 1;
         $next = [...$previous, ...$grade, 'criterio' => $reason, 'responsable' => $actor->name];
         $encoded = json_encode($next, JSON_THROW_ON_ERROR);
@@ -74,6 +92,7 @@ trait RectifiesApprovedGrades
             'archivo_nombre' => $fileName, 'huella' => $fingerprint]);
         DB::table(self::RESULTS)->where('id', $result->id)->update(['version' => $version, 'decision' => $encoded,
             'aprobador_id' => $actor->id, 'aprobado_en' => $date]);
+        AcademicResultNotifications::publish($enrollment, self::RECTIFICATION_NOTICE, $result->id, $result->token.':revision:'.$version);
         AuditLogger::tenant($actor, 'UPDATE', self::RECTIFICATION_RESOURCE, (string) $result->matricula_id,
             ['version' => $result->version, 'valor' => $previous['valor'], 'categoria' => $previous['categoria']],
             ['version' => $version, 'resultado' => $result->token, 'materia_id' => $result->materia_id, 'periodo_id' => $result->periodo_id,
