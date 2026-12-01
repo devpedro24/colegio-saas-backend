@@ -35,8 +35,19 @@ final class CertificateVerification
             ->where('p.estado', 'aprobada')->whereNotNull('c.pdf_sha256')->where('c.codigo_verificacion_hash', hash('sha256', $code))
             ->first(['c.emisor_verificacion', 'c.consecutivo', 'c.fecha_expedicion']);
 
-        return $record ? ['colegio' => $record->emisor_verificacion, 'numero' => EarlyPromotionCertificates::number($record->consecutivo),
-            'fecha_expedicion' => $record->fecha_expedicion] : null;
+        if ($record) {
+            return ['colegio' => $record->emisor_verificacion, 'numero' => EarlyPromotionCertificates::number($record->consecutivo),
+                'fecha_expedicion' => $record->fecha_expedicion];
+        }
+        foreach ([StudyCertificates::class, FinalGradeCertificates::class] as $type) {
+            $record = DB::table($type::TABLE)->where('codigo_verificacion_hash', hash('sha256', $code))
+                ->whereNotNull('pdf_sha256')->first(['colegio', 'consecutivo', 'fecha_expedicion']);
+            if ($record) {
+                return ['colegio' => $record->colegio, 'numero' => $type::number($record->consecutivo),
+                    'fecha_expedicion' => $record->fecha_expedicion];
+            }
+        }
+        return null;
     }
 
     /** Preserve every original page, including names and dates as they appeared when issued. */

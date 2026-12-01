@@ -13,7 +13,6 @@ use App\Support\Storage\StorageService;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 
 final class EarlyPromotionCertificates
 {
@@ -37,12 +36,12 @@ final class EarlyPromotionCertificates
             $existing = DB::table(self::TABLE)->where('promocion_id', $case->id)->first();
             if ($existing) {
                 if (! $existing->codigo_verificacion_hash) {
-                    $original = $this->readArchive($existing->pdf_path, $existing->pdf_sha256);
+                    $original = CertificateArchive::read($existing->pdf_path, $existing->pdf_sha256);
                     $verification = CertificateVerification::create();
                     $number = self::number($existing->consecutivo);
                     $copy = CertificateVerification::appendToArchive($original, $verification, $number, $school);
                     $path = dirname($existing->pdf_path).'/'.$number.'-verificable.pdf';
-                    $this->saveArchive($path, $copy);
+                    CertificateArchive::save($path, $copy);
                     DB::table(self::TABLE)->where('consecutivo', $existing->consecutivo)->update([
                         'codigo_verificacion_hash' => $verification['hash'], 'emisor_verificacion' => $school,
                         'copia_verificable_path' => $path, 'copia_verificable_sha256' => hash('sha256', $copy),
@@ -71,7 +70,7 @@ final class EarlyPromotionCertificates
             $pdf = $document->output();
             $path = StorageService::tenantFolder(tenant()).'/anos-lectivos/'.ReadableStorageName::segment($year).
                 '/matriculas/constancias-promocion/'.$number.'.pdf';
-            $this->saveArchive($path, $pdf);
+            CertificateArchive::save($path, $pdf);
             $hash = hash('sha256', $pdf);
             DB::table(self::TABLE)->where('consecutivo', $serial)->update(['pdf_path' => $path, 'pdf_sha256' => $hash,
                 'codigo_verificacion_hash' => $verification['hash'], 'emisor_verificacion' => $school]);
@@ -80,30 +79,14 @@ final class EarlyPromotionCertificates
         });
     }
 
-    private function saveArchive(string $path, string $pdf): void
-    {
-        $disk = Storage::disk('tenant');
-        abort_if($disk->exists($path), 409, 'El archivo de este consecutivo ya existe.');
-        DB::afterRollBack(fn () => $disk->delete($path));
-        abort_unless($disk->put($path, $pdf), 500, 'No se pudo guardar la constancia.');
-    }
-
-    private function readArchive(string $path, string $hash): string
-    {
-        $bytes = Storage::disk('tenant')->get($path);
-        abort_unless($bytes !== null && hash_equals($hash, hash('sha256', $bytes)), 409,
-            'La constancia archivada no está disponible para descarga.');
-        return $bytes;
-    }
-
     public function download(Matricula $enrollment, string $caseToken, User $actor, bool $copy = false)
     {
         abort_unless($actor->canAny([self::ISSUE, EarlyPromotions::DECIDE, EarlyPromotions::RECOMMEND]), 403);
         $issue = DB::table(self::TABLE.' as c')->join(EarlyPromotions::TABLE.' as p', 'p.id', '=', 'c.promocion_id')
             ->where('p.matricula_id', $enrollment->id)->where('p.token', $caseToken)->where('p.estado', 'aprobada')->firstOrFail(['c.*']);
         abort_if($copy && ! $issue->copia_verificable_path, 404);
-        $bytes = $copy ? $this->readArchive($issue->copia_verificable_path, $issue->copia_verificable_sha256)
-            : $this->readArchive($issue->pdf_path, $issue->pdf_sha256);
+        $bytes = $copy ? CertificateArchive::read($issue->copia_verificable_path, $issue->copia_verificable_sha256)
+            : CertificateArchive::read($issue->pdf_path, $issue->pdf_sha256);
         $number = self::number($issue->consecutivo);
         AuditLogger::tenant($actor, 'READ', 'constancia_promocion', $caseToken, null, ['numero' => $number]);
         return response($bytes, 200, ['Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store',
