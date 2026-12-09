@@ -107,6 +107,7 @@ foreach (config('tenancy.central_domains') as $centralDomain) {
                 Route::get('/colegios/{slug}/login-appearance/image', [LoginAppearanceController::class, 'image'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::post('/colegios/{slug}/login-appearance', [LoginAppearanceController::class, 'update'])->where('slug', '[a-z][a-z0-9-]*')->middleware('throttle:school-uploads');
                 Route::delete('/colegios/{slug}/login-appearance', [LoginAppearanceController::class, 'update'])->where('slug', '[a-z][a-z0-9-]*');
+                Route::get('/platform/dashboard/resumen', [\App\Http\Controllers\Api\DashboardController::class, 'platform']);
                 Route::get('/platform/contact-setting', [ContactSettingController::class, 'show']);
                 Route::put('/platform/contact-setting', [ContactSettingController::class, 'update']);
                 Route::prefix('platform')->group(base_path('routes/work_drafts.php'));
@@ -120,6 +121,7 @@ foreach (config('tenancy.central_domains') as $centralDomain) {
                 Route::get('/colegios/{slug}', [ColegioController::class, 'show'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::put('/colegios/{slug}', [ColegioController::class, 'update'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::patch('/colegios/{slug}/status', [ColegioController::class, 'updateStatus'])->where('slug', '[a-z][a-z0-9-]*');
+                Route::patch('/colegios/{slug}/membership-status', [ColegioController::class, 'updateMembershipStatus'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::patch('/colegios/{slug}/plan', [ColegioController::class, 'updatePlan'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::post('/colegios/{slug}/reset-password', [ColegioController::class, 'resetRectorPassword'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::get('/colegios/{slug}/rector-password', [ColegioController::class, 'rectorPassword'])->where('slug', '[a-z][a-z0-9-]*');

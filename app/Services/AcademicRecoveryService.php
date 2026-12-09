@@ -36,6 +36,7 @@ final class AcademicRecoveryService
             $original = $this->original($enrollment, $assignment, $period, $config);
             $scope = $period ? 'periodo:'.$period->id : 'anual';
             $existing = RecuperacionAcademica::where('matricula_id', $enrollment->id)
+                ->where('estado', '!=', 'sustituida')
                 ->where('asignacion_id', $assignment->id)->where('alcance', $scope)->lockForUpdate()->first();
             abort_if($existing && $existing->estado !== 'anulada', 422,
                 'Ya existe una recuperación para esta materia y período o año.');
@@ -45,6 +46,7 @@ final class AcademicRecoveryService
                 'alcance' => $scope, 'tipo' => $period ? 'nivelacion' : 'habilitacion',
                 'estado' => 'pendiente', 'politica' => $config['recuperacion'],
                 'valor_original_exacto' => $original['exact_value'],
+                'fuente_origen' => $period ? self::source($original) : null,
                 'nota_recuperacion' => null, 'nota_manual' => null,
                 'valor_efectivo_exacto' => null, 'plan_mejoramiento' => $plan,
                 'motivo' => null, 'created_by' => $actor->id,
@@ -73,7 +75,7 @@ final class AcademicRecoveryService
             abort_unless($this->canManage($actor, $assignment), 403);
             abort_unless($recovery->version === $version, 409,
                 'Otra persona actualizó esta recuperación. Recarga antes de guardar.');
-            abort_if($recovery->estado === 'anulada', 422, 'La recuperación anulada no admite notas.');
+            abort_if(in_array($recovery->estado, ['anulada', 'sustituida'], true), 422, 'La recuperación histórica no admite notas.');
             $enrollment = Matricula::findOrFail($recovery->matricula_id);
             $period = $recovery->periodo_id ? Periodo::lockForUpdate()->findOrFail($recovery->periodo_id) : null;
             $this->assertScope($year, $enrollment, $assignment, $period);
@@ -81,6 +83,8 @@ final class AcademicRecoveryService
             abort_unless($config['recuperacion'] === $recovery->politica, 409,
                 'La política SIEE cambió. Revisa esta recuperación antes de registrar la nota.');
             $original = $this->original($enrollment, $assignment, $period, $config);
+            abort_if($recovery->fuente_origen !== null && $recovery->fuente_origen !== self::source($original),
+                409, 'Cambió la fuente de la definitiva. Revisa la recuperación antes de guardar.');
             abort_unless($original['exact_value'] === $recovery->valor_original_exacto, 409,
                 'El resultado original cambió. Revisa la recuperación antes de guardar.');
             $visualScale = app(EscalaVisualService::class)->forGroup($assignment->grupo);
@@ -119,6 +123,7 @@ final class AcademicRecoveryService
             $before = $recovery->toArray();
             $recovery->fill([
                 'nota_recuperacion' => $grade, 'nota_manual' => $manual,
+                'fuente_origen' => $period ? self::source($original) : null,
                 'valor_efectivo_exacto' => (string) $effective->simplified(),
                 'estado' => $this->calculator->result(['mode' => 'MANUAL', 'manual' => (string) $effective], $config)['aprobado']
                     ? 'aprobada' : 'no_aprobada',
@@ -145,7 +150,7 @@ final class AcademicRecoveryService
             $this->assertScope($year, Matricula::findOrFail($recovery->matricula_id), $assignment, $period);
             abort_unless($recovery->version === $version, 409,
                 'Otra persona actualizó esta recuperación. Recarga antes de anular.');
-            abort_if($recovery->estado === 'anulada', 422, 'La recuperación ya está anulada.');
+            abort_if(in_array($recovery->estado, ['anulada', 'sustituida'], true), 422, 'La recuperación ya es histórica.');
             $before = $recovery->toArray();
             $recovery->fill(['estado' => 'anulada', 'cancelled_by' => $actor->id,
                 'motivo' => $reason, 'version' => $recovery->version + 1])->save();
@@ -154,6 +159,31 @@ final class AcademicRecoveryService
 
             return $recovery;
         });
+    }
+
+    public static function source(array $result): string
+    {
+        return $result['equivalencia_token'] ?? $result['valoracion_token'] ?? $result['traslado_token']
+            ?? $result['consolidacion_token'] ?? 'planilla';
+    }
+
+    /** The caller holds the enrollment and year locks through the authorized grade change. */
+    public static function forCorrection(Matricula $student, int $subject, int $period): ?RecuperacionAcademica
+    {
+        return RecuperacionAcademica::where('matricula_id', $student->id)->where('periodo_id', $period)
+            ->whereHas('asignacion', fn ($q) => $q->where('materia_id', $subject)->where('grupo_id', $student->grupo_id))
+            ->whereNotIn('estado', ['anulada', 'sustituida'])->lockForUpdate()->first();
+    }
+
+    public static function supersede(RecuperacionAcademica $recovery, string $target, string $source, int $version,
+        array $grade, User $actor, string $reason): void
+    {
+        $change = ['estado_anterior' => $recovery->estado, 'resultado_token' => $target, 'fuente' => $source, 'version' => $version,
+            'definitiva' => $grade['categoria'] ?? $grade['valor'], 'responsable' => $actor->name,
+            'fecha' => now()->toIso8601String(), 'motivo' => $reason];
+        $before = $recovery->toArray();
+        $recovery->update(['estado' => 'sustituida', 'version' => $recovery->version + 1, 'rectificacion' => $change]);
+        AuditLogger::tenant($actor, 'UPDATE', 'recuperacion_academica', (string) $recovery->id, $before, $recovery->toArray(), $reason);
     }
 
     private function assertScope(AnoLectivo $year, Matricula $enrollment,

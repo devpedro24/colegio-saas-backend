@@ -15,11 +15,14 @@ use App\Models\Academico\Grupo;
 use App\Models\Academico\Materia;
 use App\Models\Academico\Matricula;
 use App\Models\Academico\Periodo;
+use App\Models\Academico\RecuperacionAcademica;
 use App\Models\User;
 use App\Services\AcademicPlanAccess;
 use App\Services\EscalaVisualService;
 use App\Services\FlexibleGradingService;
 use App\Services\GradebookService;
+use App\Services\Ingreso\CertifiedExternalGrades;
+use App\Services\RecognizedPeriodGrades;
 use App\Services\SieeConfiguration;
 use App\Support\Audit\AuditLogger;
 use App\Support\EvaluationOpaquePresenter as PublicEval;
@@ -80,7 +83,7 @@ class EvaluacionController extends Controller
             ->when($view === 'planillas', fn ($q) => $q->whereRaw('1 = 0'))
             ->when(! $manage && ! ($enrollmentView && $canEnroll), fn ($q) => ($teacher || $reportReader)
                 ? $assignedGroups($q, 'grupo_id')
-                : $q->where('estudiante_id', $user->id))
+                : $q->conAccesoEstudiantil()->where('estudiante_id', $user->id))
             ->when($yearId, fn ($q) => $q->where('ano_lectivo_id', $yearId))
             ->when($groupId, fn ($q) => $q->where('grupo_id', $groupId))
             ->when($request->filled('estudiante_id'), fn ($q) => $q->where('estudiante_id', $request->integer('estudiante_id')))
@@ -109,8 +112,13 @@ class EvaluacionController extends Controller
             $enrollments = $this->paginateAcademic($enrollmentQuery->orderByDesc('id'), $request,
                 ['*'], 'matriculas_page', 'matriculas_per_page');
         }
-        $failedEnrollments = $view === 'boletines' && $user->can('notas.gestionar_nivelaciones')
+        $canReadRecoveries = $view === 'boletines' && $user->can('notas.gestionar_nivelaciones');
+        $failedEnrollments = $canReadRecoveries
             ? array_fill_keys($this->book->failedEnrollmentIds($enrollments->getCollection()), true) : [];
+        $recoveryHistory = $canReadRecoveries ? RecuperacionAcademica::whereIn('matricula_id', $enrollments->getCollection()->pluck('id'))
+            ->when(app(\App\Services\AcademicRecoveryService::class)->requiresAssignment($user),
+                fn ($q) => $q->whereHas('asignacion', fn ($a) => $a->where('docente_id', $user->id)))
+            ->distinct()->pluck('matricula_id')->flip() : collect();
         $availableStudents = $canEnroll && ($enrollmentView || $view === null) ? User::role('estudiante')->where('status', 'active')
             ->when($yearId, fn ($q) => $q->whereNotIn('id', Matricula::where('ano_lectivo_id', $yearId)
                 ->where('estado', 'activa')->select('estudiante_id')))
@@ -148,6 +156,7 @@ class EvaluacionController extends Controller
                     ...PublicEval::enrollment($enrollment),
                     'nombre_lista' => StudentRosterName::display($enrollment->estudiante->name),
                     'tiene_resultados_reprobados' => isset($failedEnrollments[$enrollment->id]),
+                    'tiene_historial_recuperaciones' => $recoveryHistory->has($enrollment->id),
                 ]),
                 'pagination' => ['asignaciones' => $this->paginationMeta($assignments), 'matriculas' => $this->paginationMeta($enrollments)],
                 'selected_asignacion' => $selectedAssignment ? PublicEval::assignment($selectedAssignment) : null,
@@ -178,7 +187,8 @@ class EvaluacionController extends Controller
             'matriculas' => $enrollments->getCollection()
                 ->map(fn (Matricula $enrollment) => [...$enrollment->toArray(), 'url_token' => OpaqueUrlToken::for('matricula', $enrollment->id),
                     'nombre_lista' => StudentRosterName::display($enrollment->estudiante->name),
-                    'tiene_resultados_reprobados' => isset($failedEnrollments[$enrollment->id])]),
+                    'tiene_resultados_reprobados' => isset($failedEnrollments[$enrollment->id]),
+                    'tiene_historial_recuperaciones' => $recoveryHistory->has($enrollment->id)]),
             'pagination' => ['asignaciones' => $this->paginationMeta($assignments), 'matriculas' => $this->paginationMeta($enrollments)],
             'selected_asignacion' => $selectedAssignment ? [...$selectedAssignment->toArray(), 'url_token' => OpaqueUrlToken::for('asignacion-docente', $selectedAssignment->id)] : null,
             'selected_matricula' => $selectedEnrollment ? [...$selectedEnrollment->toArray(), 'url_token' => OpaqueUrlToken::for('matricula', $selectedEnrollment->id)] : null,
@@ -234,6 +244,7 @@ class EvaluacionController extends Controller
         $grades = Calificacion::whereIn('matricula_id', $enrollments->pluck('id'))
             ->whereIn('actividad_id', $components->flatMap(fn ($c) => $c->actividades->pluck('id')))->get();
         if ($previewRows !== null) {
+            RecognizedPeriodGrades::requireLocalGrades($enrollments->pluck('id'), $assignment->materia_id, $periodo);
             $grades = $this->book->previewGrades($request->user(), $assignment,
                 $grades, $components, $enrollments, $previewRows, $config, $visualScale);
         }
@@ -244,9 +255,11 @@ class EvaluacionController extends Controller
                 ->where('periodo_id', $period->id)->whereIn('matricula_id', $enrollments->pluck('id'))
                 ->get()->keyBy('matricula_id') : collect();
         $periodConfig = $this->book->periodConfig($config, $period);
-        $results = $enrollments->mapWithKeys(fn (Matricula $enrollment) => [$enrollment->id => $this->book->resultFromLoaded($components,
-            $gradesByEnrollment->get($enrollment->id, collect())->keyBy('actividad_id'), $periodConfig,
-            $manualResults->get($enrollment->id), $componentManuals->get($enrollment->id, collect()))]);
+        $external = RecognizedPeriodGrades::forEnrollments($enrollments->pluck('id'), $assignment->materia_id, $periodo);
+        $results = $enrollments->mapWithKeys(fn (Matricula $enrollment) => [$enrollment->id =>
+            $external->get($enrollment->id, $assignment->materia_id, $periodo)
+                ?? $this->book->resultFromLoaded($components, $gradesByEnrollment->get($enrollment->id, collect())->keyBy('actividad_id'),
+                    $periodConfig, $manualResults->get($enrollment->id), $componentManuals->get($enrollment->id, collect()))]);
         $presentResult = function (array $raw, ?string $provisional = null) use ($visualScale, $visualService): array {
             $presentable = $visualScale ? $visualService->decorate($raw, $visualScale->opciones, $provisional) : $raw;
 
@@ -262,7 +275,8 @@ class EvaluacionController extends Controller
                         || app(AcademicPlanAccess::class)->preinformes()),
                 'requiere_motivo' => $this->book->requiresReason($request->user(), $assignment),
                 'permisos' => collect(['crear', 'editar', 'eliminar'])->mapWithKeys(fn ($action) => [$action => $request->user()->can('notas.actividades.'.$action)])
-                    ->put('configurar', $request->user()->can('notas.planilla.configurar')),
+                    ->put('configurar', $request->user()->can('notas.planilla.configurar'))
+                    ->put('proponer_equivalencias', $assignment->docente_id == $request->user()->id && $request->user()->can(CertifiedExternalGrades::PROPOSE)),
                 'secciones' => app(FlexibleGradingService::class)->sections($period, $components),
                 'usa_preinformes' => (bool) ($period->configuracion_notas['usar_preinformes'] ?? false),
                 'modo_preinformes' => $period->configuracion_notas['modo'] ?? null,
@@ -281,7 +295,10 @@ class EvaluacionController extends Controller
                     'matricula_token' => PublicEval::token('matricula', $enrollment->id),
                     ...$presentResult($results->get($enrollment->id),
                         $this->book->provisionalFromResult($results->get($enrollment->id), $config)),
-                    'secciones' => $components->map(function ($component) use ($gradesByEnrollment, $componentManuals, $enrollment, $config, $presentResult) {
+                    ...(($results[$enrollment->id]['origen'] ?? null) === 'pendiente_consolidacion' && $config['modo_asignatura'] === 'MANUAL'
+                        ? ['resultado_tramo' => $presentResult($this->book->manualSubjectResult($manualResults->get($enrollment->id), $config))] : []),
+                    'secciones' => $external->get($enrollment->id, $assignment->materia_id, $periodo) !== null
+                        && !isset($results[$enrollment->id]['intervalos_grupo']) ? [] : $components->map(function ($component) use ($gradesByEnrollment, $componentManuals, $enrollment, $config, $presentResult) {
                         $result = $this->book->componentResult($component,
                             $gradesByEnrollment->get($enrollment->id, collect())->keyBy('actividad_id'), $config,
                             $componentManuals->get($enrollment->id, collect())->get($component->id));
@@ -458,6 +475,7 @@ class EvaluacionController extends Controller
 
         DB::transaction(function () use ($request, $assignment, $periodo, $enrollment, $data, $reason): void {
             $this->book->writable($assignment, $periodo);
+            RecognizedPeriodGrades::requireLocalGrades([$enrollment->id], $assignment->materia_id, $periodo);
             $config = app(SieeConfiguration::class)->resolve(AnoLectivo::findOrFail($assignment->ano_lectivo_id));
             abort_unless($config['modo_asignatura'] === 'MANUAL', 422,
                 'El SIEE de este año no habilita la definitiva manual de materia.');
@@ -520,6 +538,7 @@ class EvaluacionController extends Controller
 
         DB::transaction(function () use ($request, $assignment, $periodo, $componente, $enrollment, $data, $reason): void {
             $period = $this->book->writable($assignment, $periodo);
+            RecognizedPeriodGrades::requireLocalGrades([$enrollment->id], $assignment->materia_id, $periodo);
             $component = ComponenteEvaluacion::where('asignacion_id', $assignment->id)
                 ->where('periodo_id', $period->id)->findOrFail($componente);
             abort_unless($component->modo === 'MANUAL', 422, 'Este componente no usa resultados manuales.');
@@ -570,7 +589,8 @@ class EvaluacionController extends Controller
     {
         $enrollment = Matricula::with(['estudiante:id,name', 'grupo.grado'])->findOrFail($id);
         abort_unless($this->book->manages($request->user()) || $this->book->canReadAssignedReport($request->user(), $enrollment)
-            || ($enrollment->estudiante_id == $request->user()->id && $request->user()->can('notas.ver_propias')), 403);
+            || ($enrollment->estudiante_id == $request->user()->id && $request->user()->can('notas.ver_propias')
+                && Matricula::conAccesoEstudiantil()->whereKey($enrollment->id)->exists()), 403);
         $report = $this->book->report($enrollment);
         AuditLogger::tenant($request->user(), 'READ', 'boletin_preliminar', (string) $id);
 

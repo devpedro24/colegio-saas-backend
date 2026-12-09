@@ -7,14 +7,18 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Academico\AnoLectivo;
 use App\Models\Academico\AulaRecurso;
+use App\Models\Academico\Matricula;
 use App\Models\User;
 use App\Services\AcademicPlanAccess;
+use App\Services\AcademicResultNotifications;
 use App\Services\AttendanceNotifications;
 use App\Services\AulaAccess;
 use App\Services\AulaNotifications;
 use App\Services\EventAccess;
+use App\Services\RecognizedPeriodGrades;
 use App\Services\TenantPlanAccess;
 use App\Support\OpaqueUrlToken;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -22,6 +26,30 @@ use Illuminate\Support\Facades\DB;
 
 final class NotificationUpdateController extends Controller
 {
+    private function canSeeMovements(User $user): bool
+    {
+        return $user->status === User::STATUS_ACTIVE && $user->hasRole('estudiante') && app(TenantPlanAccess::class)->has('academico');
+    }
+
+    private function movementNotices(User $user): Builder
+    {
+        return DB::table('user_notification_updates as n')
+            ->join('matricula_movimientos as m', 'm.id', '=', 'n.movimiento_id')
+            ->where('n.user_id', $user->id)->where('n.event', AcademicResultNotifications::GROUP_CHANGED)
+            ->whereIn('m.matricula_id', Matricula::conAccesoEstudiantil()->where('estudiante_id', $user->id)->select('id'))
+            ->select('n.url_token as movement_token', 'm.origen as previous_group', 'm.destino as new_group', 'm.fecha_efectiva as effective_date');
+    }
+
+    public function movement(Request $request, string $token): JsonResponse
+    {
+        abort_unless(tenancy()->initialized, 404);
+        $user = $request->user();
+        abort_unless($this->canSeeMovements($user), 403);
+        $movement = $this->movementNotices($user)->where('n.url_token', $token)->firstOrFail();
+        return response()->json(['data' => ['origen' => $movement->previous_group, 'destino' => $movement->new_group,
+            'fecha_efectiva' => $movement->effective_date]])->header('Cache-Control', 'private, no-store');
+    }
+
     public function index(Request $request, AulaAccess $access, AulaNotifications $notifications): JsonResponse
     {
         abort_unless(tenancy()->initialized, 404);
@@ -36,7 +64,10 @@ final class NotificationUpdateController extends Controller
                 || $user->can('asistencia.registrar_clases') || $user->can('asistencia.consultar_grupo'));
         $canEvents = app(TenantPlanAccess::class)->has('comunicacion_basica') && $user->status === User::STATUS_ACTIVE
             && ($user->roles->isNotEmpty() || $user->permissions->isNotEmpty());
-        abort_unless($canAula || $canAttendance || $canEvents, 403);
+        $canSeeResults = $user->status === User::STATUS_ACTIVE && $user->hasRole('estudiante')
+            && $user->can('notas.ver_propias') && app(TenantPlanAccess::class)->has('academico');
+        $canSeeMovements = $this->canSeeMovements($user);
+        abort_unless($canAula || $canAttendance || $canEvents || $canSeeResults || $canSeeMovements, 403);
         if ($canAula) {
             $notifications->reconcileDue();
         }
@@ -78,20 +109,42 @@ final class NotificationUpdateController extends Controller
                 ->whereNotNull('evento_id')->select('evento_id'))->with('grupos.grado')->get()->keyBy('id') : collect();
         $liveEvents = $events->filter(fn ($event) => ! $event->trashed())->keys()->all();
         $deletedEvents = $events->filter(fn ($event) => $event->trashed())->keys()->all();
-        $records = DB::table('user_notification_updates')->where('user_id', $user->id)
-            ->where(function ($query) use ($readable, $gradeReadable, $attendance, $activeMarks, $liveEvents, $deletedEvents) {
+        $feed = DB::table('user_notification_updates')->select('user_notification_updates.*')->where('user_id', $user->id);
+        if ($canSeeResults) {
+            $feed->leftJoinSub(AcademicResultNotifications::readable($user), 'academic', 'academic.notice_token', '=', 'user_notification_updates.url_token')
+                ->addSelect('academic.*');
+        }
+        if ($canSeeMovements) {
+            $feed->leftJoinSub($this->movementNotices($user), 'movement', 'movement.movement_token', '=', 'user_notification_updates.url_token')
+                ->addSelect('movement.*');
+        }
+        $records = $feed
+            ->where(function ($query) use ($readable, $gradeReadable, $attendance, $activeMarks, $liveEvents, $deletedEvents, $canSeeResults, $canSeeMovements) {
                 $query->where(fn ($q) => $q->whereIn('recurso_id', array_keys($readable))
                     ->where(fn ($q) => $q->where('event', '!=', 'aula.grade.saved')->orWhereIn('recurso_id', $gradeReadable)))
                     ->orWhere(fn ($q) => $q->whereIn('asistencia_marca_id', $attendance->keys()->all())
                         ->where(fn ($q) => $q->whereNotIn('event', ['attendance.absent', 'attendance.late'])
                             ->orWhereIn('asistencia_marca_id', $activeMarks)))
                     ->orWhereIn('evento_id', $liveEvents)
+                    ->when($canSeeResults, fn ($q) => $q->orWhereNotNull('academic.notice_token'))
+                    ->when($canSeeMovements, fn ($q) => $q->orWhereNotNull('movement.movement_token'))
                     ->orWhere(fn ($q) => $q->whereIn('evento_id', $deletedEvents)->where('event', 'calendar.event.deleted'));
             })
             ->orderByDesc('created_at')->orderByDesc('url_token')->paginate(20);
 
         return response()->json([
             'data' => $records->getCollection()->map(function ($row) use ($readable, $years, $attendance, $events) {
+                if (isset($row->movement_token)) {
+                    return ['token' => $row->url_token, 'event' => $row->event, 'resource_title' => $row->previous_group,
+                        'subject' => $row->new_group, 'effective_date' => $row->effective_date, 'group' => '', 'grade' => null, 'year' => null,
+                        'created_at' => Carbon::parse($row->created_at)->toISOString(), 'url' => '/account/overview?movimiento='.$row->url_token];
+                }
+                if (isset($row->notice_token)) {
+                    return ['token' => $row->url_token, 'event' => $row->event, 'resource_title' => $row->origen,
+                        'subject' => $row->destino, 'period' => $row->periodo, 'group' => '', 'grade' => null,
+                        'year' => $years[$row->ano_lectivo_id] ?? null, 'created_at' => Carbon::parse($row->created_at)->toISOString(),
+                        'url' => '/account/overview?resultado='.RecognizedPeriodGrades::profileToken($row->matricula_id, $row->materia_id, $row->periodo_id)];
+                }
                 if ($row->evento_id !== null) {
                     $event = $events[$row->evento_id];
 

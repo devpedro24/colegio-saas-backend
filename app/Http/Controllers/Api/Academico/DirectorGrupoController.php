@@ -76,19 +76,24 @@ final class DirectorGrupoController extends Controller
 
     public function mine(Request $request): JsonResponse
     {
+        return response()->json(['data' => $this->directedGroups($request->user())]);
+    }
+
+    public function directedGroups(User $actor): array
+    {
         $rows = DB::table('directores_grupo as director')
             ->join('grupos as grupo', 'grupo.id', '=', 'director.grupo_id')
             ->join('grados as grado', 'grado.id', '=', 'grupo.grado_id')
             ->join('anos_lectivos as ano', 'ano.id', '=', 'grupo.ano_lectivo_id')
-            ->where('director.docente_id', $request->user()->id)
+            ->where('director.docente_id', $actor->id)
             ->whereNull('grupo.deleted_at')->where('grupo.estado', Grupo::ESTADO_ACTIVO)
             ->orderByDesc('ano.fecha_inicio')->orderBy('grado.nombre')->orderBy('grupo.nombre')
             ->get(['grupo.id', 'grupo.nombre', 'grupo.ano_lectivo_id', 'grado.nombre as grado']);
 
-        return response()->json(['data' => $rows->map(fn ($row) => [
+        return $rows->map(fn ($row) => [
             'grupo_token' => OpaqueUrlToken::for('grupo', $row->id), 'grupo' => $row->nombre,
             'grado' => $row->grado, 'ano_lectivo_token' => OpaqueUrlToken::for('ano-lectivo', $row->ano_lectivo_id),
-        ])]);
+        ])->all();
     }
 
     private function present(Grupo $group): array

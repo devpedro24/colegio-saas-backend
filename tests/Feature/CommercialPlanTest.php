@@ -195,6 +195,50 @@ final class CommercialPlanTest extends TestCase
         $this->assertContains('asistencia', $plan->fresh()->features);
     }
 
+    public function test_platform_memberships_only_list_active_schools_when_requested(): void
+    {
+        Tenant::withoutEvents(function (): void {
+            Tenant::create(['id' => 'member-active', 'name' => 'Active', 'slug' => 'member-active',
+                'tipo' => Tenant::TIPO_COLEGIO, 'status' => Tenant::STATUS_ACTIVE]);
+            Tenant::create(['id' => 'member-pending', 'name' => 'Pending', 'slug' => 'member-pending',
+                'tipo' => Tenant::TIPO_COLEGIO, 'status' => Tenant::STATUS_CONFIGURING]);
+            Tenant::create(['id' => 'member-child', 'name' => 'Child', 'slug' => 'member-child',
+                'parent_id' => 'member-active', 'tipo' => Tenant::TIPO_SEDE, 'status' => Tenant::STATUS_ACTIVE]);
+        });
+
+        $this->getJson('/api/colegios?active_only=1')->assertUnauthorized();
+        $route = '/api/colegios/member-active/membership-status';
+        $this->patchJson($route, ['status' => 'pending'])->assertUnauthorized();
+        $this->admin();
+
+        $this->getJson('/api/colegios')->assertOk()->assertJsonPath('meta.total', 2);
+        $this->getJson('/api/colegios?active_only=1')->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.slug', 'member-active')
+            ->assertJsonPath('data.0.membership_status', 'active')
+            ->assertJsonMissingPath('data.0.id');
+
+        $this->patchJson($route, ['status' => 'deleted'])->assertUnprocessable();
+        $this->patchJson('/api/colegios/42/membership-status', ['status' => 'active'])->assertNotFound();
+        $this->patchJson('/api/colegios/member-child/membership-status', ['status' => 'active'])->assertNotFound();
+
+        $this->patchJson($route, ['status' => 'suspended'])->assertOk()
+            ->assertJsonPath('colegio.membership_status', 'suspended')
+            ->assertJsonPath('colegio.status', 'active')
+            ->assertJsonMissingPath('colegio.id');
+        $this->getJson('/api/colegios?active_only=1')->assertOk()->assertJsonPath('meta.total', 0);
+        foreach (['pending', 'active'] as $status) {
+            $this->patchJson($route, ['status' => $status])->assertOk()
+                ->assertJsonPath('colegio.membership_status', $status);
+            $this->getJson('/api/colegios/member-active')->assertOk()
+                ->assertJsonPath('colegio.membership_status', $status);
+        }
+        $this->assertDatabaseHas('platform_audit_logs', ['recurso' => 'colegio.membresia', 'accion' => 'UPDATE']);
+
+        $this->actingAs(User::factory()->create(['role' => 'rector', 'status' => 'active']), 'sanctum');
+        $this->patchJson($route, ['status' => 'pending'])->assertForbidden();
+    }
+
     private function admin(): void
     {
         $user = User::create(['name' => 'Admin', 'email' => 'commercial-admin@example.test', 'password' => 'Password1!',

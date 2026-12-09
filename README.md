@@ -73,6 +73,8 @@ simulados y un canal privado aislado; no modifica colegios reales.
 
 ## Requisitos del entorno
 
+Para trasladar el entorno de desarrollo a Windows, coloca el backend y el frontend en carpetas hermanas. El [arranque con instalación](start-all-con-instalacion.bat) prepara las dependencias, restaura la copia privada en PostgreSQL y ejecuta las migraciones antes de iniciar los servicios habituales. La [guía de traslado](docs/TRASLADO_LOCAL_WINDOWS.md) explica qué llevar al equipo nuevo y cómo generar una copia posterior.
+
 - PHP >= 8.2 con extensiones `pdo_pgsql` y `pgsql`
 - Composer 2.x
 - PostgreSQL 16 corriendo en `127.0.0.1:5432`

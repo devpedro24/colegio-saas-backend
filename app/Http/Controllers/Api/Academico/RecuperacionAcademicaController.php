@@ -75,7 +75,7 @@ final class RecuperacionAcademicaController extends Controller
 
         return response()->json(['data' => $page->getCollection()->map(function (RecuperacionAcademica $item) use ($actor, $years) {
             $reason = $this->recoveries->blockReason($years[$item->ano_lectivo_id], $item->periodo);
-            $writable = $reason === null && $item->estado !== 'anulada' && $item->matricula?->estado === 'activa'
+            $writable = $reason === null && !in_array($item->estado, ['anulada', 'sustituida'], true) && $item->matricula?->estado === 'activa'
                 && $item->asignacion && $this->recoveries->canManage($actor, $item->asignacion);
 
             return [...$this->present($item), 'can_record' => (bool) $writable,
@@ -173,6 +173,8 @@ final class RecuperacionAcademicaController extends Controller
             'resultado_manual' => $display($item->nota_manual),
             'resultado_efectivo' => $display($item->valor_efectivo_exacto),
             'tipo' => $item->tipo, 'estado' => $item->estado, 'politica' => $item->politica,
+            'rectificacion' => $item->rectificacion ? \Illuminate\Support\Arr::only($item->rectificacion,
+                ['estado_anterior', 'definitiva', 'responsable', 'fecha', 'motivo']) : null,
             'valor_original_exacto' => $item->valor_original_exacto,
             'nota_recuperacion' => $item->nota_recuperacion,
             'nota_manual' => $item->nota_manual,
@@ -199,7 +201,7 @@ final class RecuperacionAcademicaController extends Controller
         $annualReady = $periods->count() === $year->num_periodos
             && $periods->every(fn ($period) => $period['estado'] === Periodo::ESTADO_CERRADO);
         $existing = RecuperacionAcademica::where('matricula_id', $enrollment->id)
-            ->where('estado', '!=', 'anulada')->get()->map(fn ($item) => $item->asignacion_id.':'.$item->alcance)->flip();
+            ->whereNotIn('estado', ['anulada', 'sustituida'])->get()->map(fn ($item) => $item->asignacion_id.':'.$item->alcance)->flip();
         $candidates = [];
         foreach ($report['asignaturas'] as $subject) {
             $assignment = $assignments->get($subject['materia_id']);

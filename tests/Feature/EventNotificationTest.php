@@ -72,6 +72,127 @@ class EventNotificationTest extends TestCase
             ->assertOk()->assertHeader('X-Notification-Record');
     }
 
+    public function test_dashboard_institutional_notices_follow_publication_school_and_staff_access(): void
+    {
+        $f = $this->gradebookFixture();
+        $path = '/eventos/avisos-institucionales';
+        $url = $f['base'].$path;
+        $this->getJson($url)->assertOk()->assertExactJson(['data' => []]);
+        $notice = ['institucional' => true, 'categoria' => 'aviso', 'grupo_tokens' => [], 'materia_token' => null];
+        $publishAsRector = function (array $fields) use ($f): array {
+            $row = $this->createEvent($f, 'rector', $fields);
+            $this->postJson($f['base'].'/eventos/'.$row['url_token'].'/publicar?opaque=1', ['version' => 1])->assertOk();
+
+            return $row;
+        };
+        $published = [];
+        foreach (['Circular inicial', 'Cambio de jornada', 'Reunión general', 'Horario de atención'] as $title) {
+            $published[] = $publishAsRector([...$notice, 'titulo' => $title, 'descripcion' => 'Información del colegio.']);
+            Carbon::setTestNow(now()->addMinute());
+        }
+        $this->createEvent($f, 'rector', [...$notice, 'titulo' => 'Borrador de rectoría']);
+        $publishAsRector([...$notice, 'categoria' => 'reunion']);
+        $groupNotice = $this->createEvent($f, 'docente', ['categoria' => 'aviso']);
+        $this->publish($f, $groupNotice);
+        $deleted = $publishAsRector([...$notice, 'titulo' => 'Circular retirada']);
+        $this->deleteJson($f['base'].'/eventos/'.$deleted['url_token'].'?opaque=1')->assertOk();
+        foreach (['rector', 'docente'] as $role) {
+            $this->gradebookAuthenticate($f, $role);
+            $response = $this->getJson($url)->assertOk()->assertJsonCount(3, 'data')
+                ->assertJsonPath('data.0.resumen', 'Información del colegio.')->assertJsonMissingPath('data.0.id');
+            $this->assertSame(array_column(array_reverse(array_slice($published, 1)), 'url_token'), array_column($response->json('data'), 'url_token'));
+            $this->getJson($f['base'].'/eventos/'.$published[3]['url_token'].'?opaque=1')->assertOk()
+                ->assertJsonPath('data.titulo', 'Horario de atención');
+        }
+        $f['school']->run(fn () => User::where('role', 'docente')->firstOrFail()->syncRoles([]));
+        $this->gradebookAuthenticate($f, 'docente');
+        $this->getJson($url)->assertForbidden();
+        $f['school']->run(fn () => User::where('role', 'estudiante')->firstOrFail()->givePermissionTo('portal.acceder'));
+        $this->gradebookAuthenticate($f, 'estudiante');
+        $this->getJson($url)->assertForbidden();
+        $other = $this->gradebookFixture();
+        $this->getJson($other['base'].$path)->assertOk()->assertExactJson(['data' => []]);
+        $this->gradebookAuthenticate($other, 'rector');
+        $this->getJson($url)->assertUnauthorized();
+    }
+
+    public function test_dashboard_upcoming_events_follow_the_calendar_audience_and_school_clock(): void
+    {
+        $f = $this->gradebookFixture();
+        $url = $f['base'].'/eventos/proximos';
+        $this->getJson($url)->assertOk()->assertExactJson(['data' => []]);
+        Carbon::setTestNow(Carbon::parse('2028-02-15 22:00:00', $f['school']->zonaHorariaInstitucional()));
+        $group = $this->createEvent($f, 'docente', ['hora_inicio' => '22:30', 'hora_fin' => '23:30']);
+        $this->publish($f, $group);
+        $past = $this->createEvent($f);
+        $this->publish($f, $past);
+        $this->createEvent($f, 'docente', ['fecha' => '2028-02-16']);
+        $allDay = $this->createEvent($f, 'rector', ['institucional' => true, 'grupo_tokens' => [],
+            'materia_token' => null, 'hora_inicio' => null, 'hora_fin' => null]);
+        $this->postJson($f['base'].'/eventos/'.$allDay['url_token'].'/publicar?opaque=1', ['version' => 1])->assertOk();
+        foreach (['2028-07-10', '2028-07-11'] as $date) {
+            $future = $this->createEvent($f, 'docente', ['fecha' => $date]);
+            $this->publish($f, $future);
+        }
+        foreach (['rector', 'docente', 'estudiante'] as $role) {
+            $this->gradebookAuthenticate($f, $role);
+            $this->getJson($url)->assertOk()->assertJsonCount(3, 'data')
+                ->assertJsonPath('data.0.url_token', $allDay['url_token'])
+                ->assertJsonPath('data.1.url_token', $group['url_token'])
+                ->assertJsonPath('data.2.fecha', '2028-07-10')
+                ->assertJsonMissingPath('data.0.id');
+        }
+        $f['school']->run(fn () => Matricula::query()->update(['estado' => 'retirada']));
+        $this->gradebookAuthenticate($f, 'estudiante');
+        $this->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.url_token', $allDay['url_token']);
+        $other = $this->gradebookFixture();
+        $this->getJson($other['base'].'/eventos/proximos')->assertOk()->assertExactJson(['data' => []]);
+        $this->gradebookAuthenticate($other, 'rector');
+        $this->getJson($url)->assertUnauthorized();
+    }
+
+    public function test_school_wide_email_spike_stays_durable_and_resumes_in_batches(): void
+    {
+        $f = $this->gradebookFixture();
+        $capture = new \Illuminate\Mail\Transport\ArrayTransport;
+        config(['mail.default' => 'spike', 'mail.mailers.spike' => ['transport' => 'smtp'],
+            'mail.from.address' => 'colegio@example.test']);
+        \Illuminate\Support\Facades\Mail::extend('smtp', fn () => $capture);
+        $f['school']->run(function () {
+            $group = Grupo::firstOrFail();
+            $password = bcrypt('SyntheticPassword123!');
+            // The fixture already has one enrolled student in this group.
+            for ($i = 1; $i < 1000; $i++) {
+                $id = DB::table('users')->insertGetId(['name' => 'Estudiante de prueba', 'email' => "alumno-{$i}@example.test",
+                    'role' => 'estudiante', 'status' => 'active', 'password' => $password, 'created_at' => now(), 'updated_at' => now()]);
+                DB::table('matriculas')->insert(['estudiante_id' => $id, 'grupo_id' => $group->id, 'estado' => 'activa',
+                    'ano_lectivo_id' => $group->ano_lectivo_id, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
+        $event = $this->createEvent($f, 'docente', ['enviar_correo' => true]);
+        $this->publish($f, $event);
+        $f['school']->run(function () use ($capture) {
+            $rows = \App\Models\Academico\EventoCorreo::query();
+            $this->assertSame(1000, (clone $rows)->where('estado', 'pendiente')->count());
+            $outbox = app(\App\Services\EventMailOutbox::class);
+            $outbox->deliverBatch();
+            $outbox->deliverBatch();
+            $this->assertCount(9, $capture->messages());
+            $this->assertSame(991, (clone $rows)->where('estado', 'pendiente')->where('intentos', 0)->count());
+            Carbon::setTestNow(now()->addMinute());
+            $outbox->deliverBatch();
+            $this->assertCount(18, $capture->messages());
+            $this->assertSame(982, (clone $rows)->where('estado', 'pendiente')->count());
+            for ($minute = 0; $minute < 3 * 1440 && $capture->messages()->count() < 1000; $minute++) {
+                Carbon::setTestNow(now()->addMinute());
+                $outbox->deliverBatch();
+            }
+            $this->assertSame(1000, (clone $rows)->where('estado', 'enviado')->where('intentos', 1)->count());
+            $this->assertCount(1000, $capture->messages());
+            $this->assertCount(1000, $capture->messages()->map(fn ($m) => $m->getEnvelope()->getRecipients()[0]->getAddress())->unique());
+        });
+    }
+
     public function test_drafts_records_publication_retries_edits_and_deletion_are_consistent(): void
     {
         $f = $this->gradebookFixture();

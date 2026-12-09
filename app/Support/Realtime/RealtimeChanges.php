@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Support\Realtime;
 
 use App\Events\ApplicationChanged;
+use App\Services\DashboardCache;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -54,6 +55,11 @@ final class RealtimeChanges
 
     private function publish(?string $tenantId, array $resources): void
     {
+        try {
+            DashboardCache::invalidate($tenantId, $resources);
+        } catch (\Throwable $error) {
+            report($error);
+        }
         try {
             ApplicationChanged::dispatch($tenantId, $resources);
         } catch (\Throwable $error) {

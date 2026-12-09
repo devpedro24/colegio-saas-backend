@@ -89,10 +89,16 @@ Route::middleware([
     Route::get('/branding/logo', [OnboardingController::class, 'logo']);
     Route::get('/branding/login', [LoginAppearanceController::class, 'publicShow']);
     Route::get('/branding/login/image', [LoginAppearanceController::class, 'publicImage']);
+    Route::post('/constancias/verificar', function (Request $request) {
+        $code = $request->input('codigo');
+        $record = is_string($code) && strlen($code) <= 64 ? \App\Services\Ingreso\CertificateVerification::lookup($code) : null;
+        return response()->json(['data' => $record], $record ? 200 : 404, ['Cache-Control' => 'private, no-store']);
+    })->middleware('throttle:20,1');
 
     Route::prefix('ingreso-publico')->middleware(RequireOpaqueAcademicContract::class)->controller(IngresoPublicController::class)->group(function () {
         Route::get('/catalogo', 'catalog')->middleware('throttle:60,1');
         Route::get('/ubicaciones', 'geography')->middleware('throttle:60,1');
+        Route::get('/indicativos', 'contactOptions')->middleware('throttle:60,1');
         Route::get('/campanas/{campaign}', 'campaignDetail')->middleware('throttle:60,1');
         Route::post('/consultar', 'consult')->middleware('throttle:ingreso-access');
         Route::post('/{campaign}/iniciar', 'start')->middleware('throttle:ingreso-access');
@@ -118,6 +124,7 @@ Route::middleware([
         Route::get('/onboarding/status', [OnboardingController::class, 'status']);
         Route::get('/account/photo', [\App\Http\Controllers\Api\AccountPhotoController::class, 'handle']);
         Route::post('/account/photo', [\App\Http\Controllers\Api\AccountPhotoController::class, 'handle'])->middleware('throttle:school-uploads');
+        Route::get('/contact-options', ContactOptionsController::class);
         Route::put('/onboarding/institution', [OnboardingController::class, 'institution']);
         Route::post('/onboarding/logo', [OnboardingController::class, 'uploadLogo'])->middleware('throttle:school-uploads');
         Route::post('/account/password', [AccountController::class, 'changePassword']);
@@ -135,7 +142,6 @@ Route::middleware([
             // Ajustes de cuenta del usuario autenticado (perfil, email, clave,
             // desactivacion y vinculacion de Google).
             Route::get('/account', [AccountController::class, 'index']);
-            Route::get('/contact-options', ContactOptionsController::class);
             Route::put('/account/profile', [AccountController::class, 'updateProfile']);
             Route::post('/account/email', [AccountController::class, 'changeEmail']);
             Route::post('/account/deactivate', [AccountController::class, 'deactivate']);

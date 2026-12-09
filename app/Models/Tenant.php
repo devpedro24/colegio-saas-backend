@@ -66,6 +66,20 @@ class Tenant extends BaseTenant implements TenantWithDatabase
     public const STATUS_IN_RETENTION = 'in_retention';
     public const STATUS_DELETED = 'deleted';
 
+    public const MEMBERSHIP_ACTIVE = 'active';
+    public const MEMBERSHIP_SUSPENDED = 'suspended';
+    public const MEMBERSHIP_PENDING = 'pending';
+
+    public function membershipStatus(): string
+    {
+        // Los colegios sin una decisión comercial explícita conservan el estado derivado de su alta.
+        return $this->membership_status ?? match ($this->status) {
+            self::STATUS_ACTIVE => self::MEMBERSHIP_ACTIVE,
+            self::STATUS_PROVISIONING, self::STATUS_CONFIGURING => self::MEMBERSHIP_PENDING,
+            default => self::MEMBERSHIP_SUSPENDED,
+        };
+    }
+
     /** Catálogo comercial; la cantidad de estudiantes se contrata por colegio. */
     public const PLAN_ESENCIAL = 'esencial';   // Solo referencias históricas; no se comercializa.
     public const PLAN_ESTANDAR = 'estandar';   // Capacidad definida por contrato.
@@ -88,6 +102,7 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             'nit',
             'plan',
             'status',
+            'membership_status',
             'tipo',
             'parent_id',
             'rector_temporary_password',

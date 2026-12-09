@@ -13,6 +13,7 @@ use App\Models\Academico\Matricula;
 use App\Models\Academico\SesionHorario;
 use App\Models\User;
 use App\Services\AttendanceNotifications;
+use App\Services\AttendanceRequestAccess;
 use App\Services\TenantPlanAccess;
 use App\Support\Audit\AuditLogger;
 use App\Support\OpaqueUrlToken;
@@ -39,23 +40,10 @@ final class AsistenciaCorreccionController extends Controller
         return $actor->hasRole('estudiante') && $actor->can('asistencia.justificar_propia');
     }
 
-    private function teacher(User $actor): bool
-    {
-        return $actor->hasAnyRole(['docente', 'director_grupo', 'rector', 'coord_academico', 'coord_combinado'])
-            && $actor->can('asistencia.correccion.solicitar');
-    }
-
-    private function approver(User $actor): bool
-    {
-        return $actor->hasAnyRole(['rector', 'secretaria', 'coord_academico', 'coord_combinado'])
-            && $actor->can('asistencia.correccion.aprobar');
-    }
-
     private function mayHandle(User $actor, AsignacionDocente $assignment): bool
     {
-        return $this->teacher($actor) && ((! $assignment->trashed() && $assignment->docente_id === $actor->id)
-            || ($actor->can('asistencia.consultar_grupo')
-                && $actor->hasAnyRole(['rector', 'coord_academico', 'coord_combinado'])));
+        return AttendanceRequestAccess::teacher($actor) && ((! $assignment->trashed() && $assignment->docente_id === $actor->id)
+            || AttendanceRequestAccess::supervisesGroups($actor));
     }
 
     public function ownAbsences(Request $request): JsonResponse
@@ -68,6 +56,7 @@ final class AsistenciaCorreccionController extends Controller
             ->join('matriculas as matricula', 'matricula.id', '=', 'm.matricula_id')
             ->join('materias as materia', 'materia.id', '=', 'c.materia_id')
             ->join('grupos as grupo', 'grupo.id', '=', 'c.grupo_id')
+            ->whereIn('matricula.ano_lectivo_id', AnoLectivo::accesiblesAlEstudiante()->select('id'))
             ->where('matricula.estudiante_id', $actor->id)->where('m.estado', 'ausente');
         if ($request->filled('ano_lectivo_token')) {
             $year = OpaqueUrlToken::find('ano-lectivo', $request->query('ano_lectivo_token'), AnoLectivo::query());
@@ -101,15 +90,12 @@ final class AsistenciaCorreccionController extends Controller
         $query = AsistenciaSolicitud::query();
         if ($data['scope'] === 'propias') {
             abort_unless($this->student($actor), 403);
-            $query->whereIn('matricula_id', Matricula::where('estudiante_id', $actor->id)->select('id'));
+            $query->whereIn('matricula_id', Matricula::conAccesoEstudiantil()->where('estudiante_id', $actor->id)->select('id'));
         } elseif ($data['scope'] === 'docente') {
-            abort_unless($this->teacher($actor), 403);
-            if (! ($actor->can('asistencia.consultar_grupo')
-                && $actor->hasAnyRole(['rector', 'coord_academico', 'coord_combinado']))) {
-                $query->whereIn('asignacion_id', AsignacionDocente::where('docente_id', $actor->id)->select('id'));
-            }
+            abort_unless(AttendanceRequestAccess::teacher($actor), 403);
+            $query = AttendanceRequestAccess::teacherInbox($actor);
         } else {
-            abort_unless($this->approver($actor), 403);
+            abort_unless(AttendanceRequestAccess::approver($actor), 403);
         }
         if (! empty($data['estado'])) {
             $query->where('estado', $data['estado']);
@@ -163,9 +149,9 @@ final class AsistenciaCorreccionController extends Controller
             'motivo' => ['required', 'string', 'min:10', 'max:2000'],
         ]);
         $student = $this->student($actor);
-        abort_unless($student || $this->teacher($actor), 403);
+        abort_unless($student || AttendanceRequestAccess::teacher($actor), 403);
         $enrollment = OpaqueUrlToken::find('matricula', $data['matricula_token'],
-            Matricula::query()->when($student, fn ($q) => $q->where('estudiante_id', $actor->id)));
+            Matricula::query()->when($student, fn ($q) => $q->conAccesoEstudiantil()->where('estudiante_id', $actor->id)));
         abort_unless($enrollment, 404);
         $assignment = ! empty($data['asignacion_token'])
             ? OpaqueUrlToken::find('asignacion-docente', $data['asignacion_token'], AsignacionDocente::withTrashed()) : null;
@@ -195,9 +181,9 @@ final class AsistenciaCorreccionController extends Controller
                     ->lockForUpdate()->first();
                 abort_unless($mark && in_array($mark->estado, ['ausente', 'tarde'], true), 422,
                     'Solo se pueden justificar inasistencias o tardanzas registradas.');
-                abort_unless($mark->ano_lectivo_id === $enrollment->ano_lectivo_id
-                    && $mark->grupo_id === $enrollment->grupo_id, 422);
                 $assignment ??= AsignacionDocente::withTrashed()->findOrFail($mark->asignacion_id);
+                abort_unless($mark->ano_lectivo_id === $enrollment->ano_lectivo_id
+                    && $mark->grupo_id === $assignment->grupo_id, 422);
                 abort_unless($mark->asignacion_id === $assignment->id, 422,
                     'Las franjas de la solicitud deben corresponder a la misma asignatura.');
                 $marks[] = $mark;
@@ -239,7 +225,7 @@ final class AsistenciaCorreccionController extends Controller
     {
         $this->plan();
         $actor = $request->user();
-        abort_unless($this->teacher($actor), 403);
+        abort_unless(AttendanceRequestAccess::teacher($actor), 403);
         $data = $request->validate([
             'decision' => ['required', Rule::in(['remitir', 'rechazar'])],
             'respuesta' => ['nullable', 'string', 'max:2000', Rule::requiredIf($request->input('decision') === 'rechazar')],
@@ -278,7 +264,7 @@ final class AsistenciaCorreccionController extends Controller
     {
         $this->plan();
         $actor = $request->user();
-        abort_unless($this->approver($actor), 403);
+        abort_unless(AttendanceRequestAccess::approver($actor), 403);
         $data = $request->validate([
             'decision' => ['required', Rule::in(['aprobar', 'rechazar'])],
             'respuesta' => ['nullable', 'string', 'max:2000', Rule::requiredIf($request->input('decision') === 'rechazar')],
