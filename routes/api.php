@@ -101,6 +101,7 @@ foreach (config('tenancy.central_domains') as $centralDomain) {
                 Route::get('/colegios/{slug}', [ColegioController::class, 'show'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::put('/colegios/{slug}', [ColegioController::class, 'update'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::patch('/colegios/{slug}/status', [ColegioController::class, 'updateStatus'])->where('slug', '[a-z][a-z0-9-]*');
+                Route::patch('/colegios/{slug}/membership-status', [ColegioController::class, 'updateMembershipStatus'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::patch('/colegios/{slug}/plan', [ColegioController::class, 'updatePlan'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::post('/colegios/{slug}/reset-password', [ColegioController::class, 'resetRectorPassword'])->where('slug', '[a-z][a-z0-9-]*');
                 Route::get('/colegios/{slug}/rector-password', [ColegioController::class, 'rectorPassword'])->where('slug', '[a-z][a-z0-9-]*');

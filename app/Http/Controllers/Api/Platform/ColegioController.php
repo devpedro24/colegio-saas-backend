@@ -22,6 +22,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 use RuntimeException;
 
 /**
@@ -37,7 +38,11 @@ class ColegioController extends Controller
     {
         $result = Tenant::query()
             ->where('tipo', '!=', Tenant::TIPO_SEDE)
+            ->when($request->boolean('active_only'), fn ($query) => $query->where(fn ($query) => $query
+                ->where('membership_status', Tenant::MEMBERSHIP_ACTIVE)
+                ->orWhere(fn ($legacy) => $legacy->whereNull('membership_status')->where('status', Tenant::STATUS_ACTIVE))))
             ->orderByDesc('created_at')
+            ->orderBy('slug')
             ->paginate($this->resolvePerPage($request))
             ->through(fn (Tenant $tenant) => $this->present($tenant));
 
@@ -254,6 +259,33 @@ class ColegioController extends Controller
         return response()->json(['colegio' => $this->present($tenant)]);
     }
 
+    public function updateMembershipStatus(Request $request, string $slug): JsonResponse
+    {
+        $data = $request->validate([
+            'status' => ['required', 'string', Rule::in([Tenant::MEMBERSHIP_ACTIVE, Tenant::MEMBERSHIP_SUSPENDED, Tenant::MEMBERSHIP_PENDING])],
+        ]);
+        $status = $data['status'];
+
+        [$tenant, $previous] = DB::connection(config('tenancy.database.central_connection'))
+            ->transaction(function () use ($slug, $status): array {
+                $tenant = $this->findColegio($slug, forUpdate: true);
+                $previous = $tenant->membershipStatus();
+                if ($previous !== $status) {
+                    $tenant->update(['membership_status' => $status]);
+                }
+
+                return [$tenant, $previous];
+            });
+
+        if ($previous !== $status) {
+            AuditLogger::platform($request->user(), 'UPDATE', 'colegio.membresia', (string) $tenant->id,
+                ['status' => $previous], ['status' => $status], null, (string) $tenant->id);
+            PlatformDataChanged::dispatch('colegios', 'updated');
+        }
+
+        return response()->json(['colegio' => $this->present($tenant)]);
+    }
+
     /** Cambia el plan del colegio y re-sincroniza su RBAC (aplica el gating). */
     public function updatePlan(Request $request, string $slug): JsonResponse
     {
@@ -396,14 +428,16 @@ class ColegioController extends Controller
             'nit' => $tenant->nit,
             'plan' => $tenant->plan,
             'status' => $tenant->status,
+            'membership_status' => $tenant->membershipStatus(),
             'subscription' => $tenant->commercial,
             'subdomain' => $tenant->slug.'.localhost',
             'created_at' => $tenant->created_at?->toIso8601String(),
         ];
     }
 
-    private function findColegio(string $slug): Tenant
+    private function findColegio(string $slug, bool $forUpdate = false): Tenant
     {
-        return Tenant::where('slug', $slug)->where('tipo', '!=', Tenant::TIPO_SEDE)->firstOrFail();
+        return Tenant::where('slug', $slug)->where('tipo', '!=', Tenant::TIPO_SEDE)
+            ->when($forUpdate, fn ($query) => $query->lockForUpdate())->firstOrFail();
     }
 }
