@@ -191,6 +191,35 @@ class LoginAppearanceTest extends TestCase
         $this->getJson('http://localhost/api/subscription')->assertOk();
     }
 
+    public function test_platform_school_picker_reads_only_the_requested_school_logo(): void
+    {
+        $admin = $this->admin();
+        [$branded, $rector] = $this->school('picker-with-logo');
+        [$unbranded, $otherRector] = $this->school('picker-without-logo');
+        $path = '/api/colegios/'.$branded->slug.'/logo';
+
+        $this->withToken($rector);
+        $this->post('http://'.$branded->slug.'.localhost/api/school-branding/logo', [
+            'logo' => UploadedFile::fake()->image('logo.png', 600, 400),
+        ])->assertOk();
+
+        $this->central();
+        $this->flushHeaders();
+        $this->getJson('http://localhost'.$path)->assertUnauthorized();
+        $this->central();
+        $this->withToken($otherRector)->getJson('http://'.$unbranded->slug.'.localhost'.$path)->assertNotFound();
+
+        $this->central();
+        $this->withToken($admin->createToken('platform')->plainTextToken);
+        $logo = $this->get('http://localhost'.$path)->assertOk()
+            ->assertHeader('Content-Type', 'image/png')
+            ->assertHeader('Cache-Control', 'no-store, private');
+        $this->assertSame([450, 300], array_slice(getimagesize($logo->baseResponse->getFile()->getPathname()), 0, 2));
+        $this->get('http://localhost/api/colegios/'.$unbranded->slug.'/logo')->assertNoContent();
+        $this->get('http://localhost/api/colegios/42/logo')->assertNotFound();
+        $this->assertFalse(tenancy()->initialized);
+    }
+
     public function test_local_null_scanner_saves_platform_and_school_images_through_real_binding(): void
     {
         $admin = $this->admin();

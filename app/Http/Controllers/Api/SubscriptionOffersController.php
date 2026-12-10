@@ -23,6 +23,7 @@ final class SubscriptionOffersController extends Controller
         $contract = $owner->commercial;
         $quote = is_array($contract) && $effective ? ($contract['quote'] ?? PlanPricing::quote(Plan::where('key', $effective->key)->firstOrFail(), $contract)) : null;
         return response()->json(['school' => $owner->name,
+            ...SchoolSubscription::billingSchedule($owner),
             'labels' => array_column(PlanCatalog::features(), 'label', 'key'),
             'plan' => $effective ? ['name' => $effective->name, 'features' => $effective->features, 'storage_gb' => $effective->storage_gb] : null,
             'contract' => is_array($contract) ? ['students' => $contract['students'], 'sites' => $contract['sites'], 'addons' => $contract['addons'] ?? []] : null,

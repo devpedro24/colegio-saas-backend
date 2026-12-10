@@ -11,6 +11,10 @@ use App\Plans\PlanCatalog;
 use App\Plans\PlanPricing;
 use App\Services\BulletinPreset;
 use App\Services\SchoolSubscription;
+use App\Services\TenantProvisioner;
+use App\Support\Auth\BrowserAuthCookies;
+use App\Support\PublicIdentityToken;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -246,6 +250,84 @@ final class CommercialPlanTest extends TestCase
         $this->withToken($user->createToken('platform')->plainTextToken);
     }
 
+    public function test_platform_can_schedule_monthly_billing_without_changing_school_access(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2028-02-29T03:00:00Z'));
+        Tenant::withoutEvents(function (): void {
+            Tenant::create(['id' => 'billing-school', 'name' => 'Billing school', 'slug' => 'billing-school',
+                'tipo' => Tenant::TIPO_COLEGIO, 'status' => Tenant::STATUS_ACTIVE, 'timezone' => 'America/Bogota']);
+        });
+        $route = '/api/colegios/billing-school/membership-status';
+        $this->patchJson($route, ['billing_date' => '2028-01-31'])->assertUnauthorized();
+        $this->admin();
+
+        $this->patchJson($route, [])->assertUnprocessable();
+        $this->patchJson($route, ['billing_date' => '2028-02-30', 'status' => 'suspended'])->assertUnprocessable();
+        $this->patchJson($route, ['billing_date' => '2028-01-31'])->assertOk()
+            ->assertJsonPath('colegio.billing_date', '2028-01-31')
+            ->assertJsonPath('colegio.next_billing_date', '2028-02-29')
+            ->assertJsonPath('colegio.membership_status', 'active')
+            ->assertJsonMissingPath('colegio.id');
+
+        $this->travelTo(CarbonImmutable::parse('2028-03-01T04:59:00Z'));
+        $this->getJson('/api/colegios')->assertOk()->assertJsonPath('data.0.next_billing_date', '2028-02-29');
+        $this->travelTo(CarbonImmutable::parse('2028-03-01T05:00:00Z'));
+        $this->getJson('/api/colegios')->assertOk()->assertJsonPath('data.0.next_billing_date', '2028-03-31');
+
+        $this->patchJson($route, ['status' => 'suspended', 'billing_date' => '2028-04-30'])->assertOk()
+            ->assertJsonPath('colegio.next_billing_date', '2028-04-30')
+            ->assertJsonPath('colegio.membership_status', 'suspended')
+            ->assertJsonPath('colegio.status', 'active');
+        $this->patchJson($route, ['billing_date' => null])->assertOk()
+            ->assertJsonPath('colegio.billing_date', null)->assertJsonPath('colegio.next_billing_date', null)
+            ->assertJsonPath('colegio.membership_status', 'suspended');
+
+        app('auth')->forgetGuards();
+        $this->actingAs(User::factory()->create(['role' => 'rector', 'status' => 'active']), 'sanctum');
+        $this->patchJson($route, ['billing_date' => '2028-05-05'])->assertForbidden();
+    }
+
+    public function test_support_manages_roles_in_the_school_bound_to_its_browser_session(): void
+    {
+        $this->seed(\Database\Seeders\DatabaseSeeder::class);
+        $this->withCredentials();
+        $admin = User::factory()->create(['role' => 'superadmin', 'status' => 'active', 'password' => 'Password!123']);
+        $provisioner = app(TenantProvisioner::class);
+        $school = $provisioner->provision(['name' => 'Colegio de soporte', 'slug' => 'colegio-soporte',
+            'rector_email' => 'rector@soporte.test'])['tenant'];
+        $other = $provisioner->provision(['name' => 'Otro colegio', 'slug' => 'otro-colegio',
+            'rector_email' => 'rector@otro.test'])['tenant'];
+        $school->update(['status' => Tenant::STATUS_ACTIVE]);
+        $otherRector = $other->run(fn () => PublicIdentityToken::forUser(User::where('role', 'rector')->firstOrFail()));
+
+        $base = 'http://localhost/api';
+        $login = $this->postJson($base.'/login', ['email' => $admin->email, 'password' => 'Password!123'])->assertOk();
+        $csrf = $login->getCookie(BrowserAuthCookies::CSRF, false)->getValue();
+        $this->withUnencryptedCookies([BrowserAuthCookies::PLATFORM => $login->getCookie(BrowserAuthCookies::PLATFORM, false)->getValue(),
+            BrowserAuthCookies::CSRF => $csrf]);
+        $this->withHeader('Origin', 'http://localhost')->withHeader('X-CSRF-Token', $csrf);
+        app('auth')->forgetGuards();
+        $this->getJson($base.'/school-rbac/roles')->assertNotFound();
+        $start = $this->postJson($base.'/platform/impersonar', ['colegio_slug' => $school->slug])->assertOk();
+        $this->withUnencryptedCookies([BrowserAuthCookies::IMPERSONATION => $start->getCookie(BrowserAuthCookies::IMPERSONATION, false)->getValue()]);
+        app('auth')->forgetGuards();
+
+        $this->getJson($base.'/school-rbac/roles')->assertOk()->assertJsonStructure(['roles', 'data']);
+        $this->postJson($base.'/school-rbac/roles', ['label' => 'Apoyo de prueba'])->assertCreated()
+            ->assertJsonPath('role.key', 'custom_apoyo_de_prueba')->assertJsonMissingPath('role.id');
+        $this->putJson($base.'/school-rbac/usuarios/42/roles-adicionales', ['roles' => []])->assertNotFound();
+        $this->putJson($base.'/school-rbac/usuarios/'.$otherRector.'/roles-adicionales', ['roles' => []])->assertNotFound();
+        $school->run(fn () => $this->assertDatabaseHas('audit_logs', [
+            'recurso' => 'rol_adicional', 'accion' => 'CREATE', 'impersonated_by' => $admin->email,
+        ]));
+
+        tenancy()->end();
+        app('auth')->forgetGuards();
+        $this->postJson($base.'/platform/impersonar/salir')->assertOk();
+        app('auth')->forgetGuards();
+        $this->getJson($base.'/school-rbac/roles')->assertUnauthorized();
+    }
+
     public function test_discount_is_validated_and_calculated_in_integer_pesos(): void
     {
         $this->admin();
@@ -300,6 +382,7 @@ final class CommercialPlanTest extends TestCase
 
     public function test_platform_saves_school_contract_and_standard_can_publish_only_presets(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2028-03-15T16:00:00Z'));
         $this->seed(\Database\Seeders\DatabaseSeeder::class);
         $this->withoutMiddleware(\App\Http\Middleware\EnsureOnboardingComplete::class);
         $this->admin();
@@ -311,6 +394,8 @@ final class CommercialPlanTest extends TestCase
             ->assertJsonPath('colegio.subscription.customized', true)
             ->assertJsonPath('colegio.subscription.pricing_override.student_monthly', 1400)
             ->assertJsonPath('colegio.subscription.discount_percent', 10);
+        $this->patchJson('/api/colegios/colegio-comercial/membership-status', ['billing_date' => '2028-02-20'])
+            ->assertOk()->assertJsonPath('colegio.next_billing_date', '2028-03-20');
         $school = Tenant::where('slug', 'colegio-comercial')->firstOrFail();
         $token = $school->run(function (): string {
             $rector = User::where('email', 'rector@commercial.test')->firstOrFail();
@@ -320,6 +405,11 @@ final class CommercialPlanTest extends TestCase
         $school->update(['status' => 'active']);
         app('auth')->forgetGuards();
         $base = 'http://colegio-comercial.localhost/api';
+        $this->withToken($token)->getJson($base.'/subscription?school=otro-colegio')->assertOk()
+            ->assertJsonPath('school', 'Colegio comercial')
+            ->assertJsonPath('billing_date', '2028-02-20')
+            ->assertJsonPath('next_billing_date', '2028-03-20')
+            ->assertJsonMissingPath('tenant_id');
         $this->withToken($token)->getJson($base.'/subscription/offers?school=other')
             ->assertOk()->assertJsonPath('current.key', 'estandar')->assertJsonPath('current.quote.monthly_total', 86400)
             ->assertJsonPath('current.quote.annual_reference', 1036800)->assertJsonPath('current.customized', true)

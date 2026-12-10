@@ -68,6 +68,7 @@ Route::get('/school-branding', [\App\Http\Controllers\Api\OnboardingController::
 Route::post('/school-branding/logo', [\App\Http\Controllers\Api\OnboardingController::class, 'uploadLogo'])->middleware('throttle:school-uploads');
 Route::get('/school-branding/logo', [\App\Http\Controllers\Api\OnboardingController::class, 'logo']);
 Route::get('/subscription', [\App\Http\Controllers\Api\SubscriptionOffersController::class, 'current']);
+Route::prefix('school-rbac')->middleware(RequireOpaqueAcademicContract::class)->group(base_path('routes/school_rbac.php'));
 Route::get('/login-appearance', [LoginAppearanceController::class, 'show']);
 Route::get('/login-appearance/image', [LoginAppearanceController::class, 'image']);
 Route::post('/login-appearance', [LoginAppearanceController::class, 'update'])->middleware('throttle:school-uploads');

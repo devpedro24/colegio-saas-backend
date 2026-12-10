@@ -103,6 +103,7 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             'plan',
             'status',
             'membership_status',
+            'billing_date',
             'tipo',
             'parent_id',
             'rector_temporary_password',
@@ -143,5 +144,6 @@ class Tenant extends BaseTenant implements TenantWithDatabase
      */
     protected $casts = [
         'rector_temporary_password' => 'encrypted',
+        'billing_date' => 'immutable_date',
     ];
 }

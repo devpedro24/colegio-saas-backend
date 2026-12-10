@@ -11,6 +11,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Plans\PlanCatalog;
 use App\Plans\PlanPricing;
+use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,25 @@ use Illuminate\Validation\Rule;
 
 final class SchoolSubscription
 {
+    /** @return array{billing_date: ?string, next_billing_date: ?string} */
+    public static function billingSchedule(Tenant $owner): array
+    {
+        $start = $owner->billing_date;
+        $date = $start?->toDateString();
+        $today = CarbonImmutable::today($owner->zonaHorariaInstitucional());
+        $next = $date;
+
+        if ($start && $date < $today->toDateString()) {
+            $month = $today->startOfMonth();
+            if ($today->day > $start->day) {
+                $month = $month->addMonth();
+            }
+            $next = $month->day(min($start->day, $month->daysInMonth))->toDateString();
+        }
+
+        return ['billing_date' => $date, 'next_billing_date' => $next];
+    }
+
     public static function notifyChanged(Tenant $school): void
     {
         $owner = self::owner($school);

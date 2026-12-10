@@ -10,7 +10,7 @@ use App\Models\PlatformAuditLog;
 use App\Models\Tenant;
 use App\Support\Audit\AuditLogger;
 use App\Support\Audit\AuditPublicPresenter;
-use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -33,6 +33,7 @@ class AuditController extends Controller
             'recurso' => ['nullable', 'string', 'max:100'],
             'desde' => ['nullable', 'date_format:Y-m-d'],
             'hasta' => ['nullable', 'date_format:Y-m-d', ...($request->filled('desde') ? ['after_or_equal:desde'] : [])],
+            'timezone' => ['nullable', 'timezone'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
@@ -47,11 +48,12 @@ class AuditController extends Controller
             if (! empty($filters['actor'])) {
                 $query->where('actor_email', 'like', '%'.addcslashes($filters['actor'], '%_\\').'%');
             }
+            $timezone = $filters['timezone'] ?? config('app.timezone');
             if (! empty($filters['desde'])) {
-                $query->where('created_at', '>=', $filters['desde'].' 00:00:00');
+                $query->where('created_at', '>=', CarbonImmutable::parse($filters['desde'], $timezone)->utc());
             }
             if (! empty($filters['hasta'])) {
-                $query->where('created_at', '<', Carbon::parse($filters['hasta'])->addDay()->toDateString());
+                $query->where('created_at', '<', CarbonImmutable::parse($filters['hasta'], $timezone)->addDay()->utc());
             }
 
             $result = $query->orderByDesc('id')->paginate($filters['per_page'] ?? 25)->toArray();

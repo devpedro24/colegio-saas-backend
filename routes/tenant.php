@@ -10,7 +10,6 @@ use App\Http\Controllers\Api\LoginAppearanceController;
 use App\Http\Controllers\Api\MfaController;
 use App\Http\Controllers\Api\OnboardingController;
 use App\Http\Controllers\Api\PasswordResetController;
-use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Middleware\EnsureMfaReady;
 use App\Http\Middleware\EnsureOnboardingComplete;
@@ -149,14 +148,7 @@ Route::middleware([
             Route::delete('/account/google', [AccountController::class, 'googleUnlink']);
 
             // RBAC: solo quien tenga el permiso 'usuarios.ajustar_permisos' (el rector).
-            Route::middleware('can:usuarios.ajustar_permisos')->group(function () {
-                Route::get('/rbac/roles', [RoleController::class, 'index']);
-                Route::put('/rbac/roles/{role}/permissions/{permission}', [RoleController::class, 'togglePermission']);
-                Route::post('/rbac/roles', [RoleController::class, 'storeCustomRole']);
-                Route::put('/rbac/roles/{role}', [RoleController::class, 'updateCustomRole']);
-                Route::delete('/rbac/roles/{role}', [RoleController::class, 'destroyCustomRole']);
-                Route::put('/rbac/usuarios/{usuario}/roles-adicionales', [RoleController::class, 'assignCustomRoles']);
-            });
+            Route::prefix('rbac')->group(base_path('routes/school_rbac.php'));
 
             // Usuarios del colegio (permiso 'usuarios.gestionar'): el alta/edicion
             // puede apuntar a una sede (tenant hijo) y se escribe en su propia BD.

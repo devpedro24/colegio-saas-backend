@@ -31,16 +31,24 @@ final class TenantOnboarding
         return Storage::disk('tenant')->exists($legacy) ? $legacy : $path;
     }
 
+    public static function logoFile(): ?string
+    {
+        $disk = Storage::disk('tenant');
+        $path = self::logoReadPath();
+
+        return $disk->exists($path) ? $disk->path($path) : null;
+    }
+
     public static function logoUrl(?DatosInstitucionales $institution = null): ?string
     {
-        $path = self::logoReadPath();
-        if (! Storage::disk('tenant')->exists($path)) {
+        $file = self::logoFile();
+        if ($file === null) {
             return null;
         }
 
         $institution ??= DatosInstitucionales::query()->first();
         $version = substr($institution?->logo_version
-            ?: hash_file('sha256', Storage::disk('tenant')->path($path)), 0, 12);
+            ?: hash_file('sha256', $file), 0, 12);
 
         return '/api/branding/logo?v='.$version;
     }

@@ -13,6 +13,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\SchoolRoleSynchronizer;
 use App\Services\SchoolSubscription;
+use App\Services\TenantOnboarding;
 use App\Services\TenantProvisioner;
 use App\Support\Audit\AuditLogger;
 use App\Support\PasswordPolicy;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Gestion de colegios (tenants) desde el panel del superadministrador.
@@ -105,6 +107,25 @@ class ColegioController extends Controller
         $tenant = $this->findColegio($slug);
 
         return response()->json(['colegio' => $this->present($tenant)]);
+    }
+
+    public function logo(string $slug): Response
+    {
+        $tenant = $this->findColegio($slug);
+        if (in_array($tenant->status, [Tenant::STATUS_PROVISIONING, Tenant::STATUS_DELETED], true)) {
+            return response()->noContent();
+        }
+
+        $file = $tenant->run(fn () => TenantOnboarding::logoFile());
+        if ($file === null) {
+            return response()->noContent();
+        }
+
+        return response()->file($file, [
+            'Content-Type' => 'image/png',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /** Edita los datos del colegio (nombre, razon social, NIT, plan). */
@@ -262,25 +283,38 @@ class ColegioController extends Controller
     public function updateMembershipStatus(Request $request, string $slug): JsonResponse
     {
         $data = $request->validate([
-            'status' => ['required', 'string', Rule::in([Tenant::MEMBERSHIP_ACTIVE, Tenant::MEMBERSHIP_SUSPENDED, Tenant::MEMBERSHIP_PENDING])],
+            'status' => [Rule::requiredIf(! $request->has('billing_date')), 'string', Rule::in([
+                Tenant::MEMBERSHIP_ACTIVE, Tenant::MEMBERSHIP_SUSPENDED, Tenant::MEMBERSHIP_PENDING,
+            ])],
+            'billing_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:0001-01-01'],
         ]);
-        $status = $data['status'];
 
-        [$tenant, $previous] = DB::connection(config('tenancy.database.central_connection'))
-            ->transaction(function () use ($slug, $status): array {
+        [$tenant, $before, $after] = DB::connection(config('tenancy.database.central_connection'))
+            ->transaction(function () use ($slug, $data): array {
                 $tenant = $this->findColegio($slug, forUpdate: true);
-                $previous = $tenant->membershipStatus();
-                if ($previous !== $status) {
-                    $tenant->update(['membership_status' => $status]);
+                $before = ['status' => $tenant->membershipStatus(), 'billing_date' => $tenant->billing_date?->toDateString()];
+                $after = array_replace($before, $data);
+
+                if ($before['status'] !== $after['status']) {
+                    $tenant->membership_status = $after['status'];
+                }
+                if ($before['billing_date'] !== $after['billing_date']) {
+                    $tenant->billing_date = $after['billing_date'];
+                }
+                if ($tenant->isDirty()) {
+                    $tenant->save();
                 }
 
-                return [$tenant, $previous];
+                return [$tenant, $before, $after];
             });
 
-        if ($previous !== $status) {
+        if ($before !== $after) {
             AuditLogger::platform($request->user(), 'UPDATE', 'colegio.membresia', (string) $tenant->id,
-                ['status' => $previous], ['status' => $status], null, (string) $tenant->id);
+                $before, $after, null, (string) $tenant->id);
             PlatformDataChanged::dispatch('colegios', 'updated');
+        }
+        if ($before['billing_date'] !== $after['billing_date']) {
+            SchoolSubscription::notifyChanged($tenant);
         }
 
         return response()->json(['colegio' => $this->present($tenant)]);
@@ -429,6 +463,7 @@ class ColegioController extends Controller
             'plan' => $tenant->plan,
             'status' => $tenant->status,
             'membership_status' => $tenant->membershipStatus(),
+            ...SchoolSubscription::billingSchedule($tenant),
             'subscription' => $tenant->commercial,
             'subdomain' => $tenant->slug.'.localhost',
             'created_at' => $tenant->created_at?->toIso8601String(),
