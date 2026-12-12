@@ -19,20 +19,18 @@ use Illuminate\Database\Seeder;
  * A partir de aqui la fuente de verdad son estas tablas (editables por el
  * superadmin); PermissionMatrix queda solo como semilla inicial.
  *
- * Idempotente (updateOrCreate por key). Corre en la BD CENTRAL.
+ * Idempotente por clave. Corre en la BD CENTRAL.
  */
 class RbacCatalogSeeder extends Seeder
 {
     public function run(): void
     {
         // 1. Roles (del catalogo base).
-        $order = 0;
+        $roles = [];
         foreach (PermissionMatrix::ROLES as $key => $label) {
-            RbacRole::updateOrCreate(
-                ['key' => $key],
-                ['label' => $label, 'is_system' => true, 'sort_order' => $order++],
-            );
+            $roles[] = ['key' => $key, 'label' => $label, 'is_system' => true, 'sort_order' => count($roles)];
         }
+        RbacRole::upsert($roles, ['key'], ['label', 'is_system', 'sort_order']);
 
         // 2. Permisos base (PermissionMatrix) + permisos gated de ejemplo.
         $catalog = [];
@@ -50,18 +48,17 @@ class RbacCatalogSeeder extends Seeder
         }
 
         // 3. Permisos + celdas de la matriz.
-        $order = 0;
+        $permissions = [];
+        $cells = [];
         foreach ($catalog as $entry) {
-            RbacPermission::updateOrCreate(
-                ['key' => $entry['key']],
-                [
-                    'module' => $entry['module'],
-                    'action' => $entry['action'],
-                    'feature_key' => $entry['feature'],
-                    'is_system' => true,
-                    'sort_order' => $order++,
-                ],
-            );
+            $permissions[$entry['key']] = [
+                'key' => $entry['key'],
+                'module' => $entry['module'],
+                'action' => $entry['action'],
+                'feature_key' => $entry['feature'],
+                'is_system' => true,
+                'sort_order' => count($permissions),
+            ];
 
             foreach ($entry['cells'] as $roleKey => $cellValue) {
                 $info = PermissionMatrix::classifyCell($cellValue);
@@ -69,15 +66,20 @@ class RbacCatalogSeeder extends Seeder
                     continue; // ausencia = denegado
                 }
 
-                RbacMatrixCell::updateOrCreate(
-                    ['role_key' => $roleKey, 'permission_key' => $entry['key']],
-                    [
-                        'type' => $info['type'],
-                        'level' => $info['level'],
-                        'default_granted' => $info['default'],
-                    ],
-                );
+                $cells[$roleKey.'|'.$entry['key']] = [
+                    'role_key' => $roleKey,
+                    'permission_key' => $entry['key'],
+                    'type' => $info['type'],
+                    'level' => $info['level'],
+                    'default_granted' => $info['default'],
+                ];
             }
+        }
+        foreach (array_chunk($permissions, 100) as $batch) {
+            RbacPermission::upsert($batch, ['key'], ['module', 'action', 'feature_key', 'is_system', 'sort_order']);
+        }
+        foreach (array_chunk($cells, 100) as $batch) {
+            RbacMatrixCell::upsert($batch, ['role_key', 'permission_key'], ['type', 'level', 'default_granted']);
         }
     }
 
