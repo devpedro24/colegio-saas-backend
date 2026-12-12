@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api\Platform;
 
 use App\Http\Controllers\Controller;
 use App\Services\ContactNumbers;
+use App\Services\PlatformDemoContact;
 use App\Support\Audit\AuditLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,21 @@ final class ContactSettingController extends Controller
             ->table('platform_contact_settings')->where('key', 'schools')->value('whatsapp');
 
         return ['whatsapp' => $phone, 'url' => $phone ? 'https://wa.me/'.$phone : null];
+    }
+
+    public function showDemo()
+    {
+        return response()->json(['correo' => PlatformDemoContact::email(), 'envio_habilitado' => PlatformDemoContact::canDeliver()]);
+    }
+
+    public function updateDemo(Request $request)
+    {
+        $data = $request->validate(['correo' => ['bail', 'present', 'nullable', 'string', 'max:254', 'email:rfc', 'not_regex:/[\r\n]/']]);
+        $previous = PlatformDemoContact::email();
+        PlatformDemoContact::save($data['correo']);
+        AuditLogger::platform($request->user(), 'UPDATE', 'platform.demo', null, ['correo' => $previous], $data);
+
+        return $this->showDemo();
     }
 
     public function show()

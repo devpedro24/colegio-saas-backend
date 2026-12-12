@@ -7,8 +7,10 @@ namespace App\Support\Realtime;
 use App\Events\ApplicationChanged;
 use App\Services\DashboardCache;
 use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /** One notification per affected school and HTTP request, after committed writes. */
 final class RealtimeChanges
@@ -55,6 +57,15 @@ final class RealtimeChanges
 
     private function publish(?string $tenantId, array $resources): void
     {
+        if (app()->environment('compartido')
+            && array_diff($resources, ['aula-progress', 'aula-attempt'])
+            && ! request()->is('api/work-drafts', 'api/work-drafts/*', 'api/platform/work-drafts', 'api/platform/work-drafts/*')) {
+            try {
+                Cache::store('dashboard')->forever(self::revisionKey($tenantId), (string) Str::uuid());
+            } catch (\Throwable $error) {
+                report($error);
+            }
+        }
         try {
             DashboardCache::invalidate($tenantId, $resources);
         } catch (\Throwable $error) {
@@ -68,8 +79,24 @@ final class RealtimeChanges
         }
     }
 
+    public static function developmentRevision(?string $tenantId): \Illuminate\Http\JsonResponse
+    {
+        abort_unless(app()->environment('compartido'), 404);
+
+        return response()->json(['revision' => Cache::store('dashboard')->get(self::revisionKey($tenantId))],
+            200, ['Cache-Control' => 'private, no-store']);
+    }
+
+    private static function revisionKey(?string $tenantId): string
+    {
+        return 'desarrollo:revision:'.($tenantId ?? 'plataforma');
+    }
+
     public static function resourceForPath(string $path): string
     {
+        if (preg_match('#^/?(?:api/)?platform/solicitudes-demo(?:/|$|\?)#', $path)) {
+            return 'demo-requests';
+        }
         if (preg_match('#^/?(?:api/)?evaluacion/(planillas|componentes|actividades|recuperaciones|areas|anuales)(?:/|$|\?)#', $path)) {
             return 'grades';
         }

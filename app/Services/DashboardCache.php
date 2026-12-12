@@ -36,7 +36,7 @@ final class DashboardCache
 
     public static function invalidate(?string $tenantId, array $resources): void
     {
-        $relevant = $tenantId === null ? ['schools', 'plans', 'all', 'access'] : [
+        $relevant = $tenantId === null ? ['schools', 'plans', 'demo-requests', 'all', 'access'] : [
             'academic', 'structure', 'curriculum', 'schedule', 'events', 'attendance', 'enrollment-intake',
             'users', 'rbac', 'access', 'plans', 'institution', 'all', 'aula', 'audit', 'evaluation',
         ];

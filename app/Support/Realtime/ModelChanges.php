@@ -52,6 +52,7 @@ final class ModelChanges
             'datos_institucionales' => 'institution',
             'correo_configuracion' => 'school-mail',
             'school_mail_change_requests' => 'school-mail-requests',
+            'platform_demo_requests' => 'demo-requests',
             'eventos' => 'events',
             'aulas', 'aula_secciones' => 'aula',
             'aula_recursos' => 'aula-grade',
