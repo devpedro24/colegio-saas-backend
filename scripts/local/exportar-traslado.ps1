@@ -77,7 +77,7 @@ try {
     $launcher = Join-Path (Split-Path $Destino) 'INICIAR-GIRCAMPUS.bat'
     $template = "$PSScriptRoot\lanzadores\INICIAR-GIRCAMPUS.bat"
     if (Test-Path -LiteralPath $launcher) {
-        if ((Get-FileHash $launcher).Hash -ne (Get-FileHash $template).Hash) { throw 'Use una carpeta nueva para el lanzador de esta entrega.' }
+        if ([IO.File]::ReadAllText($launcher) -cne [IO.File]::ReadAllText($template)) { throw 'Use una carpeta nueva para el lanzador de esta entrega.' }
     } else { Copy-Item -LiteralPath $template -Destination $launcher }
     [IO.Directory]::Move($staging, $Destino)
     Write-Host "Traslado: $Destino"

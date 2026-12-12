@@ -9,7 +9,10 @@ $keyId = [IO.File]::ReadAllText((Join-Path $kit 'clave-id.txt')).Trim()
 if ($keyId -notmatch '^[0-9a-f]{32}$') { throw 'Identificador de copia invalido.' }
 if (Test-Path -LiteralPath $owner) {
     $instance = Get-Content -Raw -LiteralPath $owner | ConvertFrom-Json
-    $hash = (Get-FileHash -LiteralPath (Join-Path $kit 'datos.zip') -Algorithm SHA256).Hash
+    $stream = [IO.File]::OpenRead((Join-Path $kit 'datos.zip'))
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-','') }
+    finally { $sha256.Dispose(); $stream.Dispose() }
     if ($instance.snapshot.Replace('-','') -ne $hash) { throw 'Esta carpeta usa otra copia de datos. Extraiga la entrega en otra carpeta.' }
 } elseif (Test-Path -LiteralPath (Join-Path $backend '.env')) {
     throw 'Ya existe una instalacion local aqui. Extraiga la entrega en otra carpeta para restaurarla.'
