@@ -31,22 +31,22 @@ class SubdomainIdentificationTest extends TestCase
 
     public function test_colegio_en_dev_identifica_el_slug(): void
     {
-        $this->assertSame('colegio-x', $this->makeSubdomain('colegio-x.localhost'));
+        $this->assertSame('colegio-x', $this->makeSubdomain('colegio-x.'.config('frontend.base_domain')));
     }
 
     public function test_sede_identifica_el_dominio_anidado(): void
     {
-        $this->assertSame('sede.colegio-x', $this->makeSubdomain('sede.colegio-x.localhost'));
+        $this->assertSame('sede.colegio-x', $this->makeSubdomain('sede.colegio-x.'.config('frontend.base_domain')));
     }
 
     public function test_sede_de_varios_niveles_identifica_el_dominio_completo(): void
     {
-        $this->assertSame('secundaria.norte.colegio-x', $this->makeSubdomain('secundaria.norte.colegio-x.localhost'));
+        $this->assertSame('secundaria.norte.colegio-x', $this->makeSubdomain('secundaria.norte.colegio-x.'.config('frontend.base_domain')));
     }
 
     public function test_hosts_centrales_no_son_subdominio(): void
     {
-        $this->assertInstanceOf(NotASubdomainException::class, $this->makeSubdomain('localhost'));
+        $this->assertInstanceOf(NotASubdomainException::class, $this->makeSubdomain(config('frontend.base_domain')));
         $this->assertInstanceOf(NotASubdomainException::class, $this->makeSubdomain('127.0.0.1'));
     }
 
@@ -58,11 +58,13 @@ class SubdomainIdentificationTest extends TestCase
 
     public function test_produccion_con_dominio_central_compuesto(): void
     {
-        Config::set('tenancy.central_domains', ['app.midominio.com']);
+        Config::set('tenancy.central_domains', ['midominio.com.co', 'app.midominio.com.co']);
+        Config::set('tenancy.base_domains', ['midominio.com.co']);
 
-        $this->assertSame('colegio-x', $this->makeSubdomain('colegio-x.app.midominio.com'));
-        $this->assertSame('sede.colegio-x', $this->makeSubdomain('sede.colegio-x.app.midominio.com'));
+        $this->assertSame('colegio-x', $this->makeSubdomain('colegio-x.midominio.com.co'));
+        $this->assertSame('sede.colegio-x', $this->makeSubdomain('sede.colegio-x.midominio.com.co'));
 
-        Config::set('tenancy.central_domains', ['127.0.0.1', 'localhost']);
+        $this->assertInstanceOf(NotASubdomainException::class, $this->makeSubdomain('app.midominio.com.co'));
+        $this->assertInstanceOf(NotASubdomainException::class, $this->makeSubdomain('otromidominio.com.co'));
     }
 }

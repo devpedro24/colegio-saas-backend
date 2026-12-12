@@ -330,7 +330,7 @@ trait ActivityBatchTests
         $outside->save();
         $this->putJson($path.'/actividades', [...$base,
             'componente_token' => OpaqueUrlToken::for('componente-evaluacion', $outside->id)])->assertNotFound();
-        $this->withHeader('X-Legacy-Academic-Ids', '0')->putJson('http://localhost/api/evaluacion/planillas/'.$this->assignment->id.'/'.$component->periodo_id.'/actividades', $base)->assertNotFound();
+        $this->withHeader('X-Legacy-Academic-Ids', '0')->putJson(self::platformUrl('/api/evaluacion/planillas/').$this->assignment->id.'/'.$component->periodo_id.'/actividades', $base)->assertNotFound();
         $this->assertSame($snapshot, $this->activityRowsSnapshot());
     }
 
@@ -494,7 +494,7 @@ trait ActivityBatchTests
         $this->assertSame(['20', '80'], $component->actividades()->pluck('peso')->all());
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('legacy-batch')->plainTextToken);
-        $path = 'http://localhost/api/evaluacion/planillas/'.OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
+        $path = self::platformUrl('/api/evaluacion/planillas/').OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
             .'/'.OpaqueUrlToken::for('periodo', $component->periodo_id).'/actividades';
         $this->putJson($path, $beforeMode)->assertConflict();
     }

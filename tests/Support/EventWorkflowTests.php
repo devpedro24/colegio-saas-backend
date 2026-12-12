@@ -37,7 +37,7 @@ trait EventWorkflowTests
         app('auth')->forgetGuards();
         $this->withHeader('X-Tenant', $this->school->id)->withToken($user->createToken('test-events')->plainTextToken);
 
-        return 'http://localhost/api/eventos';
+        return self::platformUrl('/api/eventos');
     }
 
     private function eventInput(array $changes = []): array
@@ -60,7 +60,7 @@ trait EventWorkflowTests
 
     private function eventMailReady(): void
     {
-        $this->school->domains()->firstOrCreate(['domain' => 'academic-test.localhost']);
+        $this->school->domains()->firstOrCreate(['domain' => 'academic-test.'.config('frontend.base_domain')]);
         $this->mock(SchoolMail::class, fn ($mock) => $mock->shouldReceive('readyForEvents')->andReturn(true));
     }
 
@@ -416,7 +416,7 @@ trait EventWorkflowTests
 
     public function test_event_mail_preview_uses_one_recipient_real_template_and_no_school_records(): void
     {
-        $this->school->domains()->firstOrCreate(['domain' => 'academic-test.localhost']);
+        $this->school->domains()->firstOrCreate(['domain' => 'academic-test.'.config('frontend.base_domain')]);
         $recipient = 'preview-only@example.test';
         $receipt = str_repeat('a', 24);
         $users = User::count();
@@ -440,7 +440,7 @@ trait EventWorkflowTests
 
     public function test_event_mail_preview_does_not_claim_delivery_when_transport_fails(): void
     {
-        $this->school->domains()->firstOrCreate(['domain' => 'academic-test.localhost']);
+        $this->school->domains()->firstOrCreate(['domain' => 'academic-test.'.config('frontend.base_domain')]);
         $receipt = str_repeat('b', 24);
         $this->mock(SchoolMail::class, fn ($mock) => $mock->shouldReceive('sendEvent')->once()->andThrow(new \RuntimeException('synthetic')));
         $job = new SendEventMailPreview($this->school->id, 'preview-only@example.test', $receipt);

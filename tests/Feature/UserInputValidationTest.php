@@ -19,11 +19,12 @@ final class UserInputValidationTest extends TestCase
 {
     private Tenant $school;
 
-    private string $base = 'http://usuarios.localhost/api/usuarios';
+    private string $base;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->base = self::schoolUrl('usuarios', '/api/usuarios');
         $database = config('database.connections.pgsql.database');
         if (config('database.default') !== 'pgsql' || ! preg_match('/^codex_sedes_test_[a-f0-9]{12}$/D', $database)) {
             throw new \RuntimeException('Use scripts/test-sedes-postgres.php --users.');
@@ -116,7 +117,7 @@ final class UserInputValidationTest extends TestCase
 
     public function test_account_validation_covers_school_roles_and_preserves_managed_student_identity(): void
     {
-        $api = 'http://usuarios.localhost/api';
+        $api = self::schoolUrl('usuarios', '/api');
         foreach (['rector', 'estudiante', 'docente', 'coord_academico', 'coord_convivencia', 'coord_combinado', 'secretaria'] as $role) {
             [$id, $token] = $this->school->run(function () use ($role) {
                 $user = User::create(['name' => 'Ana María', 'email' => $role.'@cuentas.test', 'password' => 'Cuenta-123!',

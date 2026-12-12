@@ -49,7 +49,7 @@ class UserOpaqueSelectorTest extends TestCase
         });
         $this->assertSame($userIdA, $userIdB);
         $this->assertNotSame($tokenA, $tokenB);
-        $api = 'http://'.$schoolA->slug.'.localhost/api';
+        $api = self::schoolUrl($schoolA->slug, '/api');
         $listed = $this->withToken($rectorToken)->getJson($api.'/usuarios')->assertOk()->json('data');
         $own = collect($listed)->firstWhere('email', 'teacher-a@test.test');
         $this->assertSame($tokenA, $own['id']);
@@ -80,7 +80,7 @@ class UserOpaqueSelectorTest extends TestCase
             return [$rector->createToken('web')->plainTextToken, $target->id,
                 OpaqueUrlToken::for('usuario', $target->id)];
         });
-        $api = 'http://'.$school->slug.'.localhost/api/usuarios';
+        $api = self::schoolUrl($school->slug, '/api/usuarios');
         $this->withToken($rectorToken);
 
         $originalEnvironment = app()->environment();
@@ -112,7 +112,7 @@ class UserOpaqueSelectorTest extends TestCase
             return [$rector->createToken('web')->plainTextToken, $sede->id,
                 OpaqueUrlToken::for('sede', $sede->id)];
         });
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         $created = $this->withToken($rectorToken)->postJson($api.'/usuarios', [
             'name' => 'Docente sede', 'email' => 'teacher-child@test.test', 'role' => 'docente',
             'sede_url_token' => $sedeToken,
@@ -188,7 +188,7 @@ class UserOpaqueSelectorTest extends TestCase
         $child->run(function (): void {
             $this->target('child-first@test.test');
         });
-        $api = 'http://'.$school->slug.'.localhost/api/usuarios';
+        $api = self::schoolUrl($school->slug, '/api/usuarios');
         $small = $this->withToken($token)->getJson($api.'?per_page=5')->assertOk()->json();
         $this->assertLessThanOrEqual(20, $small['meta']['total']);
         $this->assertCount($small['meta']['total'], $small['data']);

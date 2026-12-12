@@ -49,11 +49,11 @@ trait WorkDraftFileTests
         $scanner->shouldReceive('scan')->once();
         $this->app->instance(FileScanner::class, $scanner);
         $token = str_repeat('q', 24);
-        $url = 'http://localhost/api/work-draft-files/'.OpaqueUrlToken::for('aula-seccion', $section->id).'/'.$token;
+        $url = self::platformUrl('/api/work-draft-files/').OpaqueUrlToken::for('aula-seccion', $section->id).'/'.$token;
         $payload = ['archivo' => UploadedFile::fake()->create('actividad.pdf', 10, 'application/pdf')];
         $this->post($url, $payload)->assertCreated()->assertExactJson(['token' => $token]);
         $this->post($url, $payload)->assertOk();
-        $download = 'http://localhost/api/work-draft-files/'.$token;
+        $download = self::platformUrl('/api/work-draft-files/').$token;
         $this->getJson($download)->assertOk()->assertJsonPath('name', 'actividad.pdf')->assertJsonPath('type', 'application/pdf');
         $this->assertSame(0, DB::table('aula_recursos')->count());
         $this->assertSame(0, DB::table('aula_adjuntos')->count());
@@ -77,7 +77,7 @@ trait WorkDraftFileTests
         $scanner = \Mockery::mock(FileScanner::class);
         $scanner->shouldReceive('scan')->once()->andThrow(new StorageException('Prueba de archivo rechazado'));
         $this->app->instance(FileScanner::class, $scanner);
-        $url = 'http://localhost/api/work-draft-files/'.OpaqueUrlToken::for('aula-seccion', $section->id).'/'.str_repeat('r', 24);
+        $url = self::platformUrl('/api/work-draft-files/').OpaqueUrlToken::for('aula-seccion', $section->id).'/'.str_repeat('r', 24);
         $this->postJson($url, ['archivo' => UploadedFile::fake()->create('actividad.pdf', 10, 'application/pdf')])->assertUnprocessable();
         $this->assertSame(0, DB::table('work_draft_files')->count());
         $this->assertSame([], Storage::disk('tenant')->allFiles());
@@ -102,18 +102,18 @@ trait WorkDraftFileTests
         $this->withToken($student->createToken('web')->plainTextToken);
         $this->app['auth']->forgetGuards();
         $token = str_repeat('s', 24);
-        $url = 'http://localhost/api/work-draft-files/response/'.OpaqueUrlToken::for('aula-recurso', $resource->id).'/'.$token;
+        $url = self::platformUrl('/api/work-draft-files/response/').OpaqueUrlToken::for('aula-recurso', $resource->id).'/'.$token;
         $this->postJson($url, ['archivo' => UploadedFile::fake()->create('respuesta.pdf', 10, 'application/pdf')])->assertCreated();
-        $this->getJson('http://localhost/api/work-draft-files/'.$token)->assertOk();
+        $this->getJson(self::platformUrl('/api/work-draft-files/').$token)->assertOk();
         $this->assertSame(0, DB::table('aula_entregas')->count());
         $this->assertSame(0, DB::table('aula_adjuntos')->count());
         $resource->update(['configuracion' => ['reenvios' => true]]);
-        $submit = 'http://localhost/api/aula/recursos/'.OpaqueUrlToken::for('aula-recurso', $resource->id).'/entregas?opaque=1';
+        $submit = self::platformUrl('/api/aula/recursos/').OpaqueUrlToken::for('aula-recurso', $resource->id).'/entregas?opaque=1';
         $this->postJson($submit, ['texto' => 'Respuesta confirmada', 'version' => 0])->assertCreated()->assertJsonPath('data.version', 1);
         $this->postJson($submit, ['texto' => 'Borrador antiguo', 'version' => 0])->assertStatus(409);
         $this->assertSame('Respuesta confirmada', DB::table('aula_entregas')->value('texto'));
         $resource->update(['disponible_hasta' => now()->subMinute()]);
         $this->postJson($url, ['archivo' => UploadedFile::fake()->create('respuesta.pdf', 10, 'application/pdf')])->assertUnprocessable();
-        $this->getJson('http://localhost/api/work-draft-files/'.$token)->assertOk();
+        $this->getJson(self::platformUrl('/api/work-draft-files/').$token)->assertOk();
     }
 }

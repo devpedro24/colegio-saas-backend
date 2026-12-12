@@ -30,25 +30,25 @@ class ProfileMfaPolicyTest extends TestCase
     {
         $user = User::create(['name' => 'Admin', 'email' => 'mfa@example.test', 'password' => 'Clave123!',
             'role' => 'superadmin', 'status' => 'active', 'must_change_password' => false]);
-        $this->withHeader('Origin', 'http://localhost');
-        $login = $this->postJson('http://localhost/api/login', ['email' => $user->email, 'password' => 'Clave123!'])->assertOk()
+        $this->withHeader('Origin', self::platformUrl());
+        $login = $this->postJson(self::platformUrl('/api/login'), ['email' => $user->email, 'password' => 'Clave123!'])->assertOk()
             ->assertJsonPath('user.mfa_required', false);
         $this->assertSame(['*'], $user->tokens()->latest('id')->first()->abilities);
         $this->useBrowserSession($login, BrowserAuthCookies::PLATFORM);
-        $this->getJson('http://localhost/api/colegios')->assertOk();
-        $old = $this->postJson('http://localhost/api/mfa/setup', ['password' => 'Clave123!'])->assertOk()->json('secret');
-        $secret = $this->postJson('http://localhost/api/mfa/setup', ['password' => 'Clave123!'])->assertOk()->json('secret');
+        $this->getJson(self::platformUrl('/api/colegios'))->assertOk();
+        $old = $this->postJson(self::platformUrl('/api/mfa/setup'), ['password' => 'Clave123!'])->assertOk()->json('secret');
+        $secret = $this->postJson(self::platformUrl('/api/mfa/setup'), ['password' => 'Clave123!'])->assertOk()->json('secret');
         $this->assertNotSame($old, $secret);
-        $codes = $this->postJson('http://localhost/api/mfa/confirm', ['code' => (new Google2FA)->getCurrentOtp($secret)])
+        $codes = $this->postJson(self::platformUrl('/api/mfa/confirm'), ['code' => (new Google2FA)->getCurrentOtp($secret)])
             ->assertOk()->json('recovery_codes');
         $this->assertCount(8, $codes);
-        $this->postJson('http://localhost/api/login', ['email' => $user->email, 'password' => 'Clave123!'])
+        $this->postJson(self::platformUrl('/api/login'), ['email' => $user->email, 'password' => 'Clave123!'])
             ->assertUnprocessable()->assertJsonPath('mfa_required', true);
-        $this->postJson('http://localhost/api/login', ['email' => $user->email, 'password' => 'Clave123!', 'code' => $codes[0]])->assertOk();
-        $this->postJson('http://localhost/api/login', ['email' => $user->email, 'password' => 'Clave123!', 'code' => $codes[0]])->assertUnprocessable();
-        $this->postJson('http://localhost/api/mfa/disable', ['password' => 'Clave123!', 'code' => (new Google2FA)->getCurrentOtp($secret)])
+        $this->postJson(self::platformUrl('/api/login'), ['email' => $user->email, 'password' => 'Clave123!', 'code' => $codes[0]])->assertOk();
+        $this->postJson(self::platformUrl('/api/login'), ['email' => $user->email, 'password' => 'Clave123!', 'code' => $codes[0]])->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/mfa/disable'), ['password' => 'Clave123!', 'code' => (new Google2FA)->getCurrentOtp($secret)])
             ->assertOk()->assertJsonPath('mfa_enabled', false);
-        $this->postJson('http://localhost/api/login', ['email' => $user->email, 'password' => 'Clave123!'])->assertOk();
+        $this->postJson(self::platformUrl('/api/login'), ['email' => $user->email, 'password' => 'Clave123!'])->assertOk();
     }
 
     public function test_legacy_enrollment_session_recovers_access(): void
@@ -67,8 +67,8 @@ class ProfileMfaPolicyTest extends TestCase
         ['tenant' => $tenant, 'password' => $password] = app(TenantProvisioner::class)->provision([
             'name' => 'Colegio', 'slug' => 'profile-'.uniqid(), 'rector_email' => 'rector@example.test',
         ]);
-        $api = 'http://'.$tenant->slug.'.localhost/api';
-        $this->withHeader('Origin', 'http://'.$tenant->slug.'.localhost');
+        $api = self::schoolUrl($tenant->slug, '/api');
+        $this->withHeader('Origin', self::schoolUrl($tenant->slug));
         $login = $this->postJson($api.'/login', ['email' => 'rector@example.test', 'password' => $password])->assertOk()
             ->assertJsonPath('user.mfa_required', false);
         $this->useBrowserSession($login, BrowserAuthCookies::TENANT);

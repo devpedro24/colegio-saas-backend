@@ -52,7 +52,7 @@ trait OpenPeriodRecoveryTests
         $studentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
-        $api = 'http://localhost/api';
+        $api = self::platformUrl('/api');
 
         $this->putJson("{$api}/evaluacion/planillas/{$assignmentToken}/{$periodToken}?opaque=1", [
             'notas' => [['actividad_token' => OpaqueUrlToken::for('actividad-evaluacion', $activity->id),
@@ -128,7 +128,7 @@ trait OpenPeriodRecoveryTests
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->teacher->createToken('open-recovery')->plainTextToken);
         $token = OpaqueUrlToken::for('matricula', $enrollment->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
-        $base = 'http://localhost/api/evaluacion/recuperaciones';
+        $base = self::platformUrl('/api/evaluacion/recuperaciones');
         $selection = ['matricula_token' => $token,
             'asignacion_token' => OpaqueUrlToken::for('asignacion-docente', $this->assignment->id),
             'periodo_token' => $periodToken];
@@ -136,7 +136,7 @@ trait OpenPeriodRecoveryTests
         $recordUrl = $base.'/'.$created.'?opaque=1';
         $this->putJson($recordUrl, ['nota_recuperacion' => '2.5', 'version' => 1, 'motivo' => 'Refuerzo inicial'])
             ->assertOk()->assertJsonPath('data.estado', 'no_aprobada');
-        $observationUrl = 'http://localhost/api/boletines/observaciones/'.$token.'?opaque=1';
+        $observationUrl = self::platformUrl('/api/boletines/observaciones/').$token.'?opaque=1';
         $observation = ['contexto' => 'periodo', 'periodo_token' => $periodToken,
             'contenido' => 'Continúa su proceso de aprendizaje.', 'version' => 0];
         $this->putJson($observationUrl, $observation)->assertOk();
@@ -187,7 +187,7 @@ trait OpenPeriodRecoveryTests
         ]]);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->teacher->createToken('scoped-recovery')->plainTextToken);
         $token = OpaqueUrlToken::for('matricula', $enrollment->id);
-        $base = 'http://localhost/api/evaluacion/recuperaciones';
+        $base = self::platformUrl('/api/evaluacion/recuperaciones');
         $selection = ['matricula_token' => $token, 'periodo_token' => OpaqueUrlToken::for('periodo', $period->id),
             'asignacion_token' => OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)];
         $created = $this->postJson($base.'?opaque=1', $selection)->assertCreated()->json('data.url_token');

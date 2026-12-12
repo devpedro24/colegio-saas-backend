@@ -47,7 +47,7 @@ class SchoolMailApprovalTest extends TestCase
             $this->rectorId = (string) $rector->id;
             $this->rectorToken = $rector->createToken('test')->plainTextToken;
         });
-        $this->base = 'http://'.$this->school->slug.'.localhost/api/correo-institucional';
+        $this->base = self::schoolUrl($this->school->slug, '/api/correo-institucional');
         $this->withoutMiddleware([EnsureOnboardingComplete::class, EnsureMfaReady::class, ThrottleRequests::class]);
         Queue::fake();
         $this->rector();
@@ -94,7 +94,7 @@ class SchoolMailApprovalTest extends TestCase
     private function decide(string $token, string $decision = 'aprobar'): void
     {
         $this->platform();
-        $this->postJson('http://localhost/api/platform/correo-solicitudes/'.$token.'/resolver',
+        $this->postJson(self::platformUrl('/api/platform/correo-solicitudes/').$token.'/resolver',
             ['decision' => $decision, 'observacion' => 'Decisión de prueba aislada.'])->assertOk();
         $this->rector();
     }
@@ -110,8 +110,8 @@ class SchoolMailApprovalTest extends TestCase
         $this->assertSame($token, $this->request());
         $this->assertSame(1, SchoolMailChangeRequest::count());
         $this->platform();
-        $this->getJson('http://localhost/api/platform/correo-solicitudes/resumen')->assertOk()->assertJsonPath('pendientes', 1);
-        $list = $this->getJson('http://localhost/api/platform/correo-solicitudes')->assertOk();
+        $this->getJson(self::platformUrl('/api/platform/correo-solicitudes/resumen'))->assertOk()->assertJsonPath('pendientes', 1);
+        $list = $this->getJson(self::platformUrl('/api/platform/correo-solicitudes'))->assertOk();
         foreach (['id', 'tenant_id', 'requester_id', 'reviewer_id', 'revision', 'app_password'] as $field) {
             $list->assertJsonMissingPath('data.0.'.$field);
         }
@@ -121,8 +121,8 @@ class SchoolMailApprovalTest extends TestCase
         $this->putJson($this->base, $this->payload())->assertOk()->assertJsonPath('puede_editar', false)->assertJsonPath('solicitud.estado', 'utilizada');
         $this->putJson($this->base, $this->payload())->assertForbidden();
         $this->platform();
-        $this->postJson('http://localhost/api/platform/correo-solicitudes/'.$token.'/resolver', ['decision' => 'aprobar'])->assertConflict();
-        $this->getJson('http://localhost/api/platform/correo-solicitudes/resumen')->assertOk()->assertJsonPath('pendientes', 0);
+        $this->postJson(self::platformUrl('/api/platform/correo-solicitudes/').$token.'/resolver', ['decision' => 'aprobar'])->assertConflict();
+        $this->getJson(self::platformUrl('/api/platform/correo-solicitudes/resumen'))->assertOk()->assertJsonPath('pendientes', 0);
     }
 
     public function test_expired_or_rejected_grant_does_not_unlock_and_requires_new_request(): void
@@ -130,7 +130,7 @@ class SchoolMailApprovalTest extends TestCase
         $this->saved();
         $token = $this->request();
         $this->platform();
-        $this->postJson('http://localhost/api/platform/correo-solicitudes/'.$token.'/resolver', ['decision' => 'rechazar'])->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/platform/correo-solicitudes/').$token.'/resolver', ['decision' => 'rechazar'])->assertUnprocessable();
         $this->decide($token, 'rechazar');
         $this->getJson($this->base)->assertOk()->assertJsonPath('solicitud.estado', 'rechazada')->assertJsonPath('puede_editar', false);
         $second = $this->request();
@@ -177,7 +177,7 @@ class SchoolMailApprovalTest extends TestCase
         $this->putJson($this->base, $this->payload())->assertForbidden();
         $this->postJson($this->base.'/solicitudes', ['accion' => 'editar', 'motivo' => 'No debe permitir delegación.'])->assertForbidden();
         $this->rector($other);
-        $this->getJson('http://localhost/api/platform/correo-solicitudes')->assertUnauthorized();
+        $this->getJson(self::platformUrl('/api/platform/correo-solicitudes'))->assertUnauthorized();
         $this->rector();
         $grant = SchoolMailChangeRequest::where('url_token', $token)->firstOrFail();
         $grant->update(['requester_id' => 'different-actor']);
@@ -185,7 +185,7 @@ class SchoolMailApprovalTest extends TestCase
         $grant->update(['requester_id' => $this->rectorId, 'tenant_id' => 'another-school']);
         $this->putJson($this->base, $this->payload())->assertForbidden();
         $this->platform();
-        $this->postJson('http://localhost/api/platform/correo-solicitudes/1/resolver', ['decision' => 'aprobar'])->assertNotFound();
+        $this->postJson(self::platformUrl('/api/platform/correo-solicitudes/1/resolver'), ['decision' => 'aprobar'])->assertNotFound();
     }
 
     public function test_failed_test_preserves_grant_but_success_rotation_defeats_stale_central_state(): void
@@ -235,10 +235,10 @@ class SchoolMailApprovalTest extends TestCase
             'accion' => 'editar', 'motivo' => 'Solicitud del segundo colegio.', 'estado' => 'pendiente']);
         $this->school->run(fn () => Schema::drop('correo_configuracion'));
         $this->platform();
-        $data = $this->getJson('http://localhost/api/platform/correo-solicitudes')->assertOk()->json('data');
+        $data = $this->getJson(self::platformUrl('/api/platform/correo-solicitudes'))->assertOk()->json('data');
         $this->assertFalse(collect($data)->firstWhere('url_token', $first)['disponible']);
         $this->assertTrue(collect($data)->firstWhere('url_token', str_repeat('s', 24))['disponible']);
-        $this->postJson('http://localhost/api/platform/correo-solicitudes/'.$first.'/resolver', ['decision' => 'aprobar'])->assertStatus(503);
+        $this->postJson(self::platformUrl('/api/platform/correo-solicitudes/').$first.'/resolver', ['decision' => 'aprobar'])->assertStatus(503);
         $this->assertSame('pendiente', SchoolMailChangeRequest::where('url_token', $first)->value('estado'));
     }
 
@@ -251,9 +251,9 @@ class SchoolMailApprovalTest extends TestCase
         $cache = app('cache');
         $paths = config('filesystems.disks');
         Event::listen(InitializingTenancy::class, fn () => throw new \RuntimeException('Platform must not bootstrap tenants.'));
-        $this->getJson('http://localhost/api/platform/correo-solicitudes')->assertOk()
+        $this->getJson(self::platformUrl('/api/platform/correo-solicitudes'))->assertOk()
             ->assertJsonPath('data.0.disponible', true)->assertJsonPath('data.0.estado', 'pendiente');
-        $this->postJson('http://localhost/api/platform/correo-solicitudes/'.$token.'/resolver', ['decision' => 'aprobar'])->assertOk();
+        $this->postJson(self::platformUrl('/api/platform/correo-solicitudes/').$token.'/resolver', ['decision' => 'aprobar'])->assertOk();
         $this->assertFalse(tenancy()->initialized);
         $this->assertNull(tenant());
         $this->assertSame($default, DB::getDefaultConnection());

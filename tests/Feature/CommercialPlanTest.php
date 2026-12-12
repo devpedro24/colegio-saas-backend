@@ -275,7 +275,7 @@ final class CommercialPlanTest extends TestCase
         });
         $school->update(['status' => 'active']);
         app('auth')->forgetGuards();
-        $base = 'http://colegio-comercial.localhost/api';
+        $base = self::schoolUrl('colegio-comercial', '/api');
         $this->withToken($token)->getJson($base.'/subscription/offers?school=other')
             ->assertOk()->assertJsonPath('current.key', 'estandar')->assertJsonPath('current.quote.monthly_total', 86400)
             ->assertJsonPath('current.quote.annual_reference', 1036800)->assertJsonPath('current.customized', true)

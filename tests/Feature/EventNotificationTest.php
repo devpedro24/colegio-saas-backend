@@ -408,7 +408,7 @@ class EventNotificationTest extends TestCase
                 'groupToken' => OpaqueUrlToken::for('grupo', $group->id), 'areaToken' => OpaqueUrlToken::for('area', $area->id),
                 'subjectToken' => OpaqueUrlToken::for('materia', $subject->id)];
         });
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $fixture = [...$tokens, 'school' => $school, 'base' => $base,
             'sheet' => $base.'/evaluacion/planillas/'.$tokens['assignmentToken'].'/'.$tokens['periodToken']];
         $this->gradebookAuthenticate($fixture, 'rector');

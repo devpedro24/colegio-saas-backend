@@ -54,14 +54,14 @@ trait AcademicYearJourneyTests
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('year-journey')->plainTextToken);
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
-        $observationUrl = 'http://localhost/api/boletines/observaciones/'.$enrollmentToken.'?opaque=1';
-        $issueBase = 'http://localhost/api/boletines/emisiones/';
+        $observationUrl = self::platformUrl('/api/boletines/observaciones/').$enrollmentToken.'?opaque=1';
+        $issueBase = self::platformUrl('/api/boletines/emisiones/');
         $review = app(AcademicYearReviewService::class);
         $periodController = app(PeriodoController::class);
         $transition = Request::create('/', 'POST', ['confirmar_promociones' => true]);
         $transition->setUserResolver(fn () => $this->rector);
 
-        $this->putJson('http://localhost/api/boletines/politica?opaque=1', [
+        $this->putJson(self::platformUrl('/api/boletines/politica?opaque=1'), [
             'version' => 1, 'requiere_observacion_final' => true,
         ])->assertOk();
         $promotion = app(AcademicPromotionService::class);
@@ -83,7 +83,7 @@ trait AcademicYearJourneyTests
             ->assertUnprocessable();
         $this->putJson($observationUrl, [...$firstSelection, 'contenido' => 'Avance en el primer período.',
             'version' => 0])->assertOk();
-        $this->postJson('http://localhost/api/boletines/observaciones/'.$enrollmentToken.'/aprobar?opaque=1',
+        $this->postJson(self::platformUrl('/api/boletines/observaciones/').$enrollmentToken.'/aprobar?opaque=1',
             [...$firstSelection, 'version' => 1])->assertOk();
         $periodController->cerrar($transition, (string) $first->id);
         $first->refresh();
@@ -104,11 +104,11 @@ trait AcademicYearJourneyTests
             'periodo_token' => OpaqueUrlToken::for('periodo', $second->id)];
         $this->putJson($observationUrl, [...$secondSelection, 'contenido' => 'Cierre del segundo período.',
             'version' => 0])->assertOk();
-        $this->postJson('http://localhost/api/boletines/observaciones/'.$enrollmentToken.'/aprobar?opaque=1',
+        $this->postJson(self::platformUrl('/api/boletines/observaciones/').$enrollmentToken.'/aprobar?opaque=1',
             [...$secondSelection, 'version' => 1])->assertOk();
         $this->putJson($observationUrl, ['contexto' => 'final',
             'contenido' => 'Balance anual del estudiante.', 'version' => 0])->assertOk();
-        $this->postJson('http://localhost/api/boletines/observaciones/'.$enrollmentToken.'/aprobar?opaque=1',
+        $this->postJson(self::platformUrl('/api/boletines/observaciones/').$enrollmentToken.'/aprobar?opaque=1',
             ['contexto' => 'final', 'version' => 1])->assertOk();
         $this->assertFalse($review->review($this->year->fresh())['puede_cerrar']);
         $periodController->cerrar($transition, (string) $second->id);

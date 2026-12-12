@@ -76,7 +76,7 @@ trait BulletinTemplateTests
         $input = $this->templateInput();
         $input['nombre'] = 'Notas numéricas';
         $template = $this->postJson($api, $input)->assertCreated()->json('data');
-        $url = 'http://localhost/api/boletines/plantillas/'.$template['token'];
+        $url = self::platformUrl('/api/boletines/plantillas/').$template['token'];
         $this->postJson($url.'/publicar?opaque=1', [...$input, 'version' => 1])->assertOk();
         $model = BoletinPlantilla::firstOrFail();
         $homonym = User::create(['name' => 'Homónimo de prueba', 'email' => 'homonym-archive@test.test',
@@ -123,7 +123,7 @@ trait BulletinTemplateTests
         }
         $this->rector->givePermissionTo(Permission::findOrCreate('boletines.emisiones.ver', 'web'));
         app('auth')->forgetGuards();
-        $this->getJson('http://localhost/api/boletines/emisiones/documentos/'.
+        $this->getJson(self::platformUrl('/api/boletines/emisiones/documentos/').
             OpaqueUrlToken::for('boletin-emision', $rows[0][0]->id).'/pdf?opaque=1')->assertOk()
             ->assertContent($rows[0][2]);
         $this->artisan('storage:organize-bulletins', ['--tenant' => $this->school->slug])->expectsOutput('0 archivos por organizar (sin aplicar).')->assertExitCode(0);
@@ -138,7 +138,7 @@ trait BulletinTemplateTests
         $created = $this->postJson($api, $input)->assertCreated()
             ->assertJsonPath('data.configuracion.canvas.design.previewScale', 'visual')
             ->assertJsonMissingPath('data.configuracion.canvas.sample')->json('data');
-        $this->postJson('http://localhost/api/boletines/plantillas/'.$created['token'].'/publicar?opaque=1', [...$input, 'version' => 1])
+        $this->postJson(self::platformUrl('/api/boletines/plantillas/').$created['token'].'/publicar?opaque=1', [...$input, 'version' => 1])
             ->assertOk()->assertJsonPath('data.configuracion.canvas.design.previewScale', 'visual');
     }
 
@@ -165,7 +165,7 @@ trait BulletinTemplateTests
             ->assertJsonPath('data.configuracion.canvas.pages.1.locked', true)
             ->assertJsonPath('data.configuracion.canvas.pages.1.format', 'a5')
             ->assertJsonPath('data.configuracion.canvas.pages.1.orientation', 'portrait')->json('data');
-        $url = 'http://localhost/api/boletines/plantillas/'.$created['token'];
+        $url = self::platformUrl('/api/boletines/plantillas/').$created['token'];
         $this->postJson($url.'/publicar?opaque=1', [...$input, 'version' => 1])->assertOk();
         $canvas['pages'][1]['title'] = 'Anexo visible';
         $canvas['pages'][1]['hidden'] = false;
@@ -379,7 +379,7 @@ trait BulletinTemplateTests
         $scanner->shouldReceive('scan')->once();
         $this->app->instance(FileScanner::class, $scanner);
         $this->templateApi($this->rector);
-        $base = 'http://localhost/api/boletines/plantillas/archivos';
+        $base = self::platformUrl('/api/boletines/plantillas/archivos');
         $response = $this->post($base.'?opaque=1', ['archivo' => UploadedFile::fake()->image('escudo.png', 80, 80)])
             ->assertCreated()->assertJsonPath('data.mime', 'image/png');
         $data = $response->json('data');
@@ -395,7 +395,7 @@ trait BulletinTemplateTests
         $this->getJson($base.'/'.$data['token'].'?opaque=1')->assertNotFound();
         $input = $this->canvasInput();
         $input['configuracion']['canvas']['assets'] = ['crest' => $data['token']];
-        $this->postJson('http://localhost/api/boletines/plantillas?opaque=1', $input)->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/boletines/plantillas?opaque=1'), $input)->assertUnprocessable();
         $this->templateApi($this->teacher);
         $this->getJson($base.'/'.$data['token'].'?opaque=1')->assertForbidden();
         $this->post($base.'?opaque=1', ['archivo' => UploadedFile::fake()->image('otro.png')])->assertForbidden();
@@ -407,7 +407,7 @@ trait BulletinTemplateTests
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.configurar', 'web'));
         $this->templateApi($this->rector);
         $scale = EscalaValorativa::where('tipo', 'numerica')->firstOrFail();
-        $url = 'http://localhost/api/config/escalas/'.OpaqueUrlToken::for('escala-valorativa', $scale->id).'?opaque=1';
+        $url = self::platformUrl('/api/config/escalas/').OpaqueUrlToken::for('escala-valorativa', $scale->id).'?opaque=1';
         $input = ['ano_lectivo_token' => OpaqueUrlToken::for('ano-lectivo', $this->year->id),
             'nombre' => $scale->nombre, 'nivel_educativo' => null, 'tipo' => 'numerica', 'valor_min' => 0, 'valor_max' => 5, 'decimales' => 1,
             'desempenos' => [['nombre' => 'Bajo', 'desde' => '0.0', 'hasta' => '2.9'], ['nombre' => 'Alcanzado', 'desde' => '3.0', 'hasta' => '5.0']]];
@@ -455,7 +455,7 @@ trait BulletinTemplateTests
         $this->assertSame('band', $created['configuracion']['canvas']['pages'][0]['blocks'][0]['appearance']['header']);
         $this->assertSame('rector', $created['configuracion']['canvas']['pages'][0]['blocks'][0]['appearance']['signature']);
         $this->assertSame('school-logo', $created['configuracion']['canvas']['pages'][0]['blocks'][3]['source']);
-        $url = 'http://localhost/api/boletines/plantillas/'.$created['token'];
+        $url = self::platformUrl('/api/boletines/plantillas/').$created['token'];
         $this->postJson($url.'/publicar?opaque=1', [...$input, 'version' => 1])->assertOk();
         $this->getJson($url.'/revisiones?opaque=1')->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.configuracion.canvas.pages.0.blocks.0.text', '{{student}} · {{period}}')
@@ -567,7 +567,7 @@ trait BulletinTemplateTests
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($user->createToken('test-bulletin-template')->plainTextToken);
 
-        return 'http://localhost/api/boletines/plantillas?opaque=1';
+        return self::platformUrl('/api/boletines/plantillas?opaque=1');
     }
 
     private function templateManagerApi(): string
@@ -585,12 +585,12 @@ trait BulletinTemplateTests
     {
         $api = $this->templateManagerApi();
         $created = $this->postJson($api, $this->canvasInput())->assertCreated()->json('data');
-        $path = 'http://localhost/api/boletines/plantillas/'.$created['token'];
+        $path = self::platformUrl('/api/boletines/plantillas/').$created['token'];
         $item = BoletinPlantilla::firstOrFail();
         $this->postJson($path.'/publicar?opaque=1', [...$this->canvasInput(), 'version' => 1])->assertOk();
         $this->deleteJson($path.'?opaque=1')->assertUnprocessable();
         $this->deleteJson($path.'?opaque=1&version=1')->assertConflict();
-        $this->deleteJson('http://localhost/api/boletines/plantillas/'.$item->id.'?opaque=1&version=2')->assertNotFound();
+        $this->deleteJson(self::platformUrl('/api/boletines/plantillas/').$item->id.'?opaque=1&version=2')->assertNotFound();
         $original = tenancy()->tenant;
         tenancy()->tenant = new Tenant(['id' => (string) Str::uuid(), 'slug' => 'foreign-template']);
         try {
@@ -598,7 +598,7 @@ trait BulletinTemplateTests
         } finally {
             tenancy()->tenant = $original;
         }
-        $this->deleteJson('http://localhost/api/boletines/plantillas/'.$foreign.'?opaque=1&version=2')->assertNotFound();
+        $this->deleteJson(self::platformUrl('/api/boletines/plantillas/').$foreign.'?opaque=1&version=2')->assertNotFound();
         $this->templateApi($this->teacher);
         $this->deleteJson($path.'?opaque=1&version=2')->assertForbidden();
         $this->templateApi($this->rector);
@@ -629,7 +629,7 @@ trait BulletinTemplateTests
             'contenido' => 'Avanza con interés.', 'version' => 1, 'updated_by' => $this->teacher->id, 'created_at' => now(), 'updated_at' => now()]);
         $api = $this->templateManagerApi();
         $created = $this->postJson($api, $this->canvasInput())->assertCreated()->json('data');
-        $path = 'http://localhost/api/boletines/plantillas/'.$created['token'];
+        $path = self::platformUrl('/api/boletines/plantillas/').$created['token'];
         $this->postJson($path.'/publicar?opaque=1', [...$this->canvasInput(), 'version' => 1])->assertOk();
         $service = app(BulletinIssueService::class);
         $template = $service->template('periodo', $created['token']);
@@ -679,7 +679,7 @@ trait BulletinTemplateTests
         $api = $this->templateManagerApi();
         $input = $this->canvasInput();
         $created = $this->postJson($api, $input)->assertCreated()->json('data');
-        $path = 'http://localhost/api/boletines/plantillas/'.$created['token'];
+        $path = self::platformUrl('/api/boletines/plantillas/').$created['token'];
         $this->postJson($path.'/publicar?opaque=1', [...$input, 'version' => 1])->assertOk();
         $draft = $input;
         $draft['nombre'] = 'Unpublished draft changes';
@@ -729,10 +729,10 @@ trait BulletinTemplateTests
         $created = $this->postJson($api, $this->templateInput())
             ->assertCreated()->assertJsonPath('data.version', 1)
             ->assertJsonPath('data.revision_publicada', null)->json('data');
-        $path = 'http://localhost/api/boletines/plantillas/'.$created['token'].'?opaque=1';
+        $path = self::platformUrl('/api/boletines/plantillas/').$created['token'].'?opaque=1';
         $first = $this->templateInput();
         $first['configuracion']['accent'] = '#812A60';
-        $this->postJson('http://localhost/api/boletines/plantillas/'.$created['token'].'/publicar?opaque=1',
+        $this->postJson(self::platformUrl('/api/boletines/plantillas/').$created['token'].'/publicar?opaque=1',
             [...$first, 'version' => 1])->assertOk()->assertJsonPath('data.version', 2)
             ->assertJsonPath('data.revision_publicada', 1);
         $changed = $this->templateInput();
@@ -742,7 +742,7 @@ trait BulletinTemplateTests
         $this->assertSame('#812A60', json_decode(DB::table('boletin_plantilla_revisiones')
             ->where('revision', 1)->value('configuracion'), true)['accent']);
         $this->putJson($path, [...$changed, 'version' => 2])->assertConflict();
-        $this->postJson('http://localhost/api/boletines/plantillas/'.$created['token'].'/publicar?opaque=1',
+        $this->postJson(self::platformUrl('/api/boletines/plantillas/').$created['token'].'/publicar?opaque=1',
             [...$changed, 'version' => 3])->assertOk()->assertJsonPath('data.revision_publicada', 2);
         $this->assertDatabaseCount('boletin_plantilla_revisiones', 2);
         $this->assertDatabaseCount('boletin_plantillas', 1);

@@ -54,7 +54,7 @@ class AcademicParametersOpaqueTest extends TestCase
                 OpaqueUrlToken::for('ano-lectivo', $year->id)];
         });
         $this->withToken($bearer);
-        $base = 'http://'.$school->slug.'.localhost/api/config';
+        $base = self::schoolUrl($school->slug, '/api/config');
         $this->getJson($base.'/datos-institucionales')->assertOk()
             ->assertJsonPath('data.nombre', 'Colegio')->assertJsonMissingPath('data.id');
 

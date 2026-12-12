@@ -50,7 +50,7 @@ class TenantOnboardingTest extends TestCase
         $token = $tenant->run(fn () => User::where('email', 'rector@inicio.test')->firstOrFail()
             ->createToken('web')->plainTextToken);
 
-        $api = 'http://'.$tenant->slug.'.localhost/api';
+        $api = self::schoolUrl($tenant->slug, '/api');
         $this->withHeaders(['Accept' => 'application/json'])->withToken($token);
 
         $this->getJson($api.'/onboarding/status')->assertOk()
@@ -85,7 +85,7 @@ class TenantOnboardingTest extends TestCase
         ), 0, 2));
         $this->get($api.'/branding/logo')->assertOk()->assertHeader('Content-Type', 'image/png');
         $status = $this->getJson($api.'/onboarding/status')->assertOk();
-        $versionedUrl = 'http://'.$tenant->slug.'.localhost'.$status->json('logo_url');
+        $versionedUrl = self::schoolUrl($tenant->slug).$status->json('logo_url');
         $image = $this->get($versionedUrl)->assertOk();
         $this->assertStringContainsString('immutable', $image->headers->get('Cache-Control'));
         $this->assertStringNotContainsString('no-store', $image->headers->get('Cache-Control'));
@@ -120,7 +120,7 @@ class TenantOnboardingTest extends TestCase
             'two_factor_secret' => Crypt::encryptString('JBSWY3DPEHPK3PXP')]));
         $token = $tenant->run(fn () => User::where('email', 'rector@previo.test')->firstOrFail()
             ->createToken('web')->plainTextToken);
-        $api = 'http://'.$tenant->slug.'.localhost/api';
+        $api = self::schoolUrl($tenant->slug, '/api');
         $this->withHeaders(['Accept' => 'application/json'])->withToken($token);
 
         $this->postJson($api.'/account/password', [

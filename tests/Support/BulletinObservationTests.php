@@ -32,7 +32,7 @@ trait BulletinObservationTests
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($user->createToken('test-bulletin')->plainTextToken);
 
-        return 'http://localhost/api/boletines';
+        return self::platformUrl('/api/boletines');
     }
 
     public function test_bulletin_policy_is_school_configurable_with_version_and_rector_permission(): void
@@ -140,7 +140,7 @@ trait BulletinObservationTests
                 ->assertForbidden();
         }
         $this->bulletinApi($this->teacher);
-        $this->putJson('http://localhost/api/boletines/observaciones/'.$ownToken, $payload)
+        $this->putJson(self::platformUrl('/api/boletines/observaciones/').$ownToken, $payload)
             ->assertOk()->assertJsonPath('data.estado', 'borrador');
         $this->assertDatabaseMissing('observaciones_boletin', ['matricula_id' => $other->id]);
     }

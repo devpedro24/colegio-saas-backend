@@ -67,7 +67,7 @@ class EnrollmentIntakeTest extends TestCase
 
     private Grupo $group;
 
-    private string $base = 'http://intake.localhost/api';
+    private string $base;
 
     private string $campaignToken;
 
@@ -82,6 +82,7 @@ class EnrollmentIntakeTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->base = self::schoolUrl('intake', '/api');
         $this->withCredentials();
         Queue::fake();
         $this->partialMock(IdentityDocumentReader::class, function ($mock) {
@@ -590,7 +591,7 @@ class EnrollmentIntakeTest extends TestCase
     private function visitor(): void
     {
         $this->app['auth']->forgetGuards();
-        $this->flushHeaders()->withHeader('Origin', 'http://intake.localhost');
+        $this->flushHeaders()->withHeader('Origin', self::schoolUrl('intake'));
         if ($this->cookies) {
             $this->withUnencryptedCookies($this->cookies)->withHeader('X-CSRF-Token', $this->cookies['ingreso_csrf']);
         }

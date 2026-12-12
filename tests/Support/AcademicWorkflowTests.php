@@ -28,7 +28,7 @@ trait AcademicWorkflowTests
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.configurar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
 
-        return 'http://localhost/api/siee/'.OpaqueUrlToken::for('ano-lectivo', $this->year->id).'/curriculo/masivo';
+        return self::platformUrl('/api/siee/').OpaqueUrlToken::for('ano-lectivo', $this->year->id).'/curriculo/masivo';
     }
 
     private function curriculumItem(?Grado $grade = null, ?Materia $subject = null, ?string $weight = null): array
@@ -119,7 +119,7 @@ trait AcademicWorkflowTests
             $this->curriculumItem($secondGrade, $primarySubject),
             $this->curriculumItem($preschoolGrade, $preschoolSubject),
         ]])->assertOk();
-        $options = static fn (Grupo $group) => 'http://localhost/api/catalogos-academicos?opaque=1&tipo=materias&ano_lectivo_token='.
+        $options = static fn (Grupo $group) => self::platformUrl('/api/catalogos-academicos?opaque=1&tipo=materias&ano_lectivo_token=').
             OpaqueUrlToken::for('ano-lectivo', $group->ano_lectivo_id).'&compatible_grupo_token='.OpaqueUrlToken::for('grupo', $group->id);
         foreach ([$secondGroup, $preschoolGroup] as $group) {
             $this->getJson($options($group))->assertOk()->assertJsonCount(1, 'data');
@@ -168,7 +168,7 @@ trait AcademicWorkflowTests
         $other->fill(['nombre' => 'B'])->save();
         $this->app['auth']->forgetGuards();
         $this->withToken($this->teacher->createToken('web')->plainTextToken);
-        $this->getJson('http://localhost/api/catalogos-academicos?opaque=1&tipo=materias&ano_lectivo_token='.
+        $this->getJson(self::platformUrl('/api/catalogos-academicos?opaque=1&tipo=materias&ano_lectivo_token=').
             OpaqueUrlToken::for('ano-lectivo', $this->year->id).'&compatible_grupo_token='.OpaqueUrlToken::for('grupo', $other->id))
             ->assertNotFound();
     }
@@ -181,7 +181,7 @@ trait AcademicWorkflowTests
         $delegate->givePermissionTo(Permission::findOrCreate('academico.matriculas.gestionar', 'web'));
         $this->app['auth']->forgetGuards();
         $this->withToken($delegate->createToken('web')->plainTextToken);
-        $base = 'http://localhost/api/evaluacion/catalogo?opaque=1&ano_lectivo_token='.OpaqueUrlToken::for('ano-lectivo', $this->year->id);
+        $base = self::platformUrl('/api/evaluacion/catalogo?opaque=1&ano_lectivo_token=').OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $this->getJson($base.'&vista=matriculas')->assertOk()->assertJsonPath('data.can_manage_enrollments', true)
             ->assertJsonPath('data.can_view_reports', false)->assertJsonCount(1, 'data.matriculas')
             ->assertJsonCount(1, 'data.grupos')->assertJsonCount(0, 'data.materias')->assertJsonCount(0, 'data.asignaciones');

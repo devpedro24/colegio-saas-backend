@@ -29,7 +29,7 @@ class PlatformPublicResponseTest extends TestCase
     {
         $admin = $this->admin();
         $response = $this->withToken($admin->createToken('platform')->plainTextToken)
-            ->getJson('http://localhost/api/user')->assertOk();
+            ->getJson(self::platformUrl('/api/user'))->assertOk();
 
         $this->assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{24}\z/', $response->json('id'));
         $this->assertNotSame($admin->id, $response->json('id'));
@@ -55,14 +55,14 @@ class PlatformPublicResponseTest extends TestCase
             ]],
         ]);
         $token = $admin->createToken('platform')->plainTextToken;
-        $catalog = $this->withToken($token)->getJson('http://localhost/api/platform/auditoria/colegios')
+        $catalog = $this->withToken($token)->getJson(self::platformUrl('/api/platform/auditoria/colegios'))
             ->assertOk()->json('data');
         $item = collect($catalog)->firstWhere('slug', $school->slug);
         $this->assertNotNull($item);
         $this->assertArrayNotHasKey('id', $item);
         $this->assertArrayNotHasKey('parent_id', $item);
 
-        $row = $this->getJson('http://localhost/api/platform/auditoria?accion=SECURITY_TEST')
+        $row = $this->getJson(self::platformUrl('/api/platform/auditoria?accion=SECURITY_TEST'))
             ->assertOk()->json('data.0');
         foreach (['id', 'actor_id', 'recurso_id', 'tenant_id', 'valor_nuevo.id',
             'valor_nuevo.actor_id', 'valor_nuevo.records.0.student_id',
@@ -78,7 +78,7 @@ class PlatformPublicResponseTest extends TestCase
             'valor_previo' => ['id' => 17, 'sede_id' => 2],
         ]));
         app('auth')->forgetGuards();
-        $tenantRow = $this->getJson('http://localhost/api/platform/auditoria?colegio_slug='.$school->slug.'&accion=SECURITY_TEST')
+        $tenantRow = $this->getJson(self::platformUrl('/api/platform/auditoria?colegio_slug=').$school->slug.'&accion=SECURITY_TEST')
             ->assertOk()->json('data.0');
         $this->assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{24}\z/', $tenantRow['id']);
         $this->assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{24}\z/', $tenantRow['recurso_id']);

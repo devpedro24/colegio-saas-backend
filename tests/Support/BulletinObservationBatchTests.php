@@ -27,8 +27,8 @@ trait BulletinObservationBatchTests
         $this->withHeader('X-Tenant', $this->school->id)->actingAs($this->teacher, 'web');
         $group = OpaqueUrlToken::for('grupo', $this->group->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
-        $url = "http://localhost/api/boletines/observaciones/grupo?opaque=1&grupo_token={$group}&periodo_token={$periodToken}";
-        $write = 'http://localhost/api/boletines/observaciones/'.OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
+        $url = self::platformUrl("/api/boletines/observaciones/grupo?opaque=1&grupo_token={$group}&periodo_token={$periodToken}");
+        $write = self::platformUrl('/api/boletines/observaciones/').OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
         $payload = ['contexto' => 'periodo', 'periodo_token' => $periodToken, 'contenido' => 'Progreso inicial.', 'version' => 0];
         $this->putJson($write, $payload)->assertOk();
         DB::enableQueryLog();
@@ -61,7 +61,7 @@ trait BulletinObservationBatchTests
         $this->withHeader('X-Tenant', $this->school->id)->actingAs($this->teacher, 'web');
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
         $group = OpaqueUrlToken::for('grupo', $this->group->id);
-        $url = 'http://localhost/api/boletines/observaciones/grupo?opaque=1';
+        $url = self::platformUrl('/api/boletines/observaciones/grupo?opaque=1');
         $this->getJson($url.'&grupo_token='.str_repeat('Z', 24).'&periodo_token='.$periodToken)->assertNotFound();
         $this->getJson($url.'&grupo_token='.$group.'&periodo_token='.$group)->assertNotFound();
         $this->getJson($url.'&grupo_id='.$this->group->id.'&periodo_token='.$periodToken)->assertUnprocessable();

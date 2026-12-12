@@ -25,6 +25,9 @@ try {
     $files = ['tests/Feature/SedeConfigurationTest.php'];
     $options = [];
     foreach (array_slice($argv, 1) as $argument) {
+        if ($argument === '--calendar') {
+            $files = ['tests/Feature/AcademicCalendarOpaqueTest.php'];
+        }
         if ($argument === '--account') {
             $files = ['tests/Feature/AccountTest.php'];
         }

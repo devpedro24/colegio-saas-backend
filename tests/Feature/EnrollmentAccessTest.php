@@ -59,7 +59,7 @@ final class EnrollmentAccessTest extends TestCase
 
     private Tenant $school;
 
-    private string $base = 'http://inscripciones.localhost/api';
+    private string $base;
 
     private string $staffToken;
 
@@ -70,6 +70,7 @@ final class EnrollmentAccessTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->base = self::schoolUrl('inscripciones', '/api');
         $database = config('database.connections.pgsql.database');
         if (config('database.default') !== 'pgsql' || ! preg_match('/^codex_sedes_test_[a-f0-9]{12}$/D', $database)) {
             throw new \RuntimeException('Use scripts/test-sedes-postgres.php --enrollment.');
@@ -96,7 +97,7 @@ final class EnrollmentAccessTest extends TestCase
                     'grados' => [['token' => $this->grade, 'nombre' => 'Primero', 'cupo' => 30]], 'campos' => [], 'documentos' => []]]);
             $this->campaign = OpaqueUrlToken::for('ingreso-campana', $campaign->id);
         });
-        $this->withHeader('Origin', 'http://inscripciones.localhost');
+        $this->withHeader('Origin', self::schoolUrl('inscripciones'));
     }
 
     protected function tearDown(): void
@@ -318,10 +319,10 @@ final class EnrollmentAccessTest extends TestCase
             return $rector->createToken('test')->plainTextToken;
         });
         app('auth')->forgetGuards();
-        $this->withHeader('Origin', 'http://otro-colegio.localhost')->withToken($token)
-            ->getJson('http://otro-colegio.localhost/api/ingreso/resumen')->assertOk()->assertJsonPath('data.total', 0);
+        $this->withHeader('Origin', self::schoolUrl('otro-colegio'))->withToken($token)
+            ->getJson(self::schoolUrl('otro-colegio', '/api/ingreso/resumen'))->assertOk()->assertJsonPath('data.total', 0);
         app('auth')->forgetGuards();
-        $this->withHeader('Origin', 'http://inscripciones.localhost')->withToken($this->staffToken)
+        $this->withHeader('Origin', self::schoolUrl('inscripciones'))->withToken($this->staffToken)
             ->getJson($endpoint)->assertOk()->assertJsonPath('data.total', 1);
     }
 
@@ -1458,13 +1459,13 @@ final class EnrollmentAccessTest extends TestCase
             if ($scope === 'platform') {
                 tenancy()->end();
                 DB::setDefaultConnection(config('tenancy.database.central_connection'));
-                $this->withHeader('Origin', 'http://localhost');
+                $this->withHeader('Origin', self::platformUrl());
                 User::create(['name' => 'Platform validation', 'email' => 'platform-validation@example.test', 'password' => Hash::make($password),
                     'role' => 'superadmin', 'status' => 'active', 'must_change_password' => false]);
             }
             $user = User::where('role', $scope === 'tenant' ? 'rector' : 'superadmin')->firstOrFail();
             $user->forceFill(['password' => Hash::make($password), 'must_change_password' => false])->save();
-            $base = $scope === 'tenant' ? $this->base : 'http://localhost/api';
+            $base = $scope === 'tenant' ? $this->base : self::platformUrl('/api');
             $before = DB::table('personal_access_tokens')->count();
             foreach ([['email' => "\"x' OR 1=1 --\"@example.test", 'password' => 'x'], ['email' => $user->email, 'password' => "' OR 1=1 --"],
                 ['email' => ['unexpected'], 'password' => 'x'], ['email' => $user->email, 'password' => str_repeat('x', 4097)]] as $input) {

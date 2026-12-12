@@ -47,14 +47,14 @@ class FileUploadAuthorizationTest extends TestCase
 
             return [$rector->createToken('web')->plainTextToken, $student->createToken('web')->plainTextToken];
         });
-        $api = 'http://'.$school->slug.'.localhost/api/archivos';
+        $api = self::schoolUrl($school->slug, '/api/archivos');
 
         $status = $this->withToken($studentToken)
-            ->getJson('http://'.$school->slug.'.localhost/api/onboarding/status')
+            ->getJson(self::schoolUrl($school->slug, '/api/onboarding/status'))
             ->assertOk()->json();
         $this->assertArrayNotHasKey('id', $status['institution']);
         $this->assertArrayNotHasKey('logo_principal', $status['institution']);
-        $account = $this->getJson('http://'.$school->slug.'.localhost/api/me')
+        $account = $this->getJson(self::schoolUrl($school->slug, '/api/me'))
             ->assertOk()->json('user');
         $this->assertArrayNotHasKey('tenant_id', $account);
         $this->assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{24}\z/', $account['id']);
