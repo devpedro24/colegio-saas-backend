@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\Academico;
 use App\Events\TenantDataChanged;
 use App\Http\Controllers\Controller;
 use App\Models\Academico\DatosInstitucionales;
+use App\Models\Tenant;
 use App\Services\ConfigurationGate;
 use App\Support\Audit\AuditLogger;
 use App\Support\InstitutionInput;
@@ -56,11 +57,36 @@ class DatosInstitucionalesController extends Controller
     }
 
     /** Devuelve la ficha institucional (singleton); null si aun no se ha creado. */
-    public function show(): JsonResponse
+    public function show(Request $request): JsonResponse
     {
         $datos = DatosInstitucionales::query()->first();
 
-        return response()->json(['data' => $this->present($datos)]);
+        return response()->json(['data' => $this->present($datos),
+            'directorio_publico' => $this->puedeAutorizarDirectorio($request) ? tenant()->public_directory : null,
+        ]);
+    }
+
+    private function puedeAutorizarDirectorio(Request $request): bool
+    {
+        $user = $request->user();
+
+        return tenant()->tipo === Tenant::TIPO_COLEGIO && tenant()->parent_id === null
+            && $user->role === 'rector' && $user->hasRole('rector') && ! $user->esSuperadminPlataforma();
+    }
+
+    public function guardarDirectorioPublico(Request $request): JsonResponse
+    {
+        abort_unless($this->puedeAutorizarDirectorio($request), 403);
+        $request->validate(['visible' => ['required', 'boolean']]);
+        $visible = $request->boolean('visible');
+        $changed = Tenant::whereKey(tenant()->getKey())->where('public_directory', ! $visible)
+            ->update(['public_directory' => $visible]);
+        if ($changed) {
+            AuditLogger::tenant($request->user(), 'UPDATE', 'config.directorio_publico', (string) tenant()->getKey(),
+                ['visible' => ! $visible], ['visible' => $visible]);
+        }
+
+        return response()->json(['directorio_publico' => $visible]);
     }
 
     /** Crea o actualiza (upsert) la unica fila de datos institucionales. */

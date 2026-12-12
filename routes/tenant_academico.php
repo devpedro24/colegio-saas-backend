@@ -97,6 +97,8 @@ Route::get('/work-draft-files/{token}', [WorkDraftFileController::class, 'show']
 */
 
 Route::middleware(RequireOpaqueAcademicContract::class)->group(function () {
+    Route::get('/desarrollo/revision',
+        fn () => \App\Support\Realtime\RealtimeChanges::developmentRevision((string) tenant()->getKey()));
     Route::get('/director-grupo/mis-grupos', [DirectorGrupoController::class, 'mine']);
     Route::get('/indicadores/bases', [IndicadorController::class, 'bases']);
     Route::get('/indicadores/tabla', [IndicatorSheetController::class, 'index']);
@@ -262,6 +264,7 @@ Route::middleware(RequireOpaqueAcademicContract::class)->group(function () {
 
         Route::get('/datos-institucionales', [DatosInstitucionalesController::class, 'show']);
         Route::put('/datos-institucionales', [DatosInstitucionalesController::class, 'update']);
+        Route::put('/directorio-publico', [DatosInstitucionalesController::class, 'guardarDirectorioPublico']);
         Route::get('/zona-horaria', [DatosInstitucionalesController::class, 'zonaHoraria']);
         Route::put('/zona-horaria', [DatosInstitucionalesController::class, 'guardarZonaHoraria']);
 

@@ -16,6 +16,10 @@ use App\Services\SchoolSubscription;
 use App\Services\TenantProvisioner;
 use App\Support\Audit\AuditLogger;
 use App\Support\PasswordPolicy;
+use App\Support\SchoolLocation;
+use App\Services\Ingreso\EnrollmentSubmission;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Validation\Rule;
 use App\Tenancy\TenantDatabaseName;
 use Database\Seeders\RbacSeeder;
 use Illuminate\Http\JsonResponse;
@@ -31,6 +35,22 @@ use RuntimeException;
 class ColegioController extends Controller
 {
     use PaginatesRequests;
+
+    private const SLUG_PATTERN = 'regex:/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/D';
+
+    public function geography(): JsonResponse
+    {
+        return response()->json(['data' => EnrollmentSubmission::geography()]);
+    }
+
+    public function availability(Request $request): JsonResponse
+    {
+        $data = $request->validate(['opciones' => ['required', 'array', 'list', 'min:1', 'max:5'],
+            'opciones.*' => ['required', 'string', 'max:63', self::SLUG_PATTERN, 'distinct']]);
+
+        return response()->json(['ocupados' => TenantProvisioner::unavailableSlugs($data['opciones'])])
+            ->header('Cache-Control', 'private, no-store');
+    }
 
     /** Lista todos los colegios (las sedes/tenants hijo quedan fuera). */
     public function index(Request $request): JsonResponse
@@ -49,7 +69,8 @@ class ColegioController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'slug' => ['required', 'string', 'max:120', 'regex:/^[a-z0-9-]+$/'],
+            'slug' => ['bail', 'required', 'string', 'max:63', self::SLUG_PATTERN, 'not_in:app', Rule::unique('tenants', 'slug')],
+            ...SchoolLocation::rules($request->input('departamento')),
             'rector_email' => ['required', 'email'],
             'rector_name' => ['nullable', 'string', 'max:255'],
             'legal_name' => ['nullable', 'string', 'max:255'],
@@ -64,6 +85,11 @@ class ColegioController extends Controller
 
         try {
             ['tenant' => $tenant, 'password' => $password] = $provisioner->provision($data);
+        } catch (UniqueConstraintViolationException $exception) {
+            if (! str_contains($exception->getSql(), 'insert into "tenants"') || ! Tenant::where('slug', $data['slug'])->exists()) {
+                throw $exception;
+            }
+            return response()->json(['message' => 'Subdominio ocupado.', 'errors' => ['slug' => ['Elige otro subdominio.']]], 422);
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
@@ -79,6 +105,7 @@ class ColegioController extends Controller
             [
                 'name' => $tenant->name,
                 'slug' => $tenant->slug,
+                ...$tenant->only(['departamento', 'municipio', 'referencia_publica']),
                 'plan' => $tenant->plan,
                 'subscription' => $tenant->commercial,
                 'status' => $tenant->status,
@@ -107,11 +134,13 @@ class ColegioController extends Controller
     {
         $tenant = $this->findColegio($slug);
         $before = ['name' => $tenant->name, 'slug' => $tenant->slug, 'legal_name' => $tenant->legal_name,
-            'nit' => $tenant->nit, 'plan' => $tenant->plan, 'subscription' => $tenant->commercial];
+            'nit' => $tenant->nit, 'plan' => $tenant->plan, 'subscription' => $tenant->commercial,
+            ...$tenant->only(['departamento', 'municipio', 'referencia_publica'])];
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'slug' => ['nullable', 'string', 'max:120', 'regex:/^[a-z0-9-]+$/'],
+            'slug' => ['nullable', 'string', 'max:120', 'not_in:app', 'regex:/^[a-z0-9-]+$/'],
+            ...SchoolLocation::rules($request->input('departamento', $tenant->departamento)),
             'legal_name' => ['nullable', 'string', 'max:255'],
             'nit' => ['nullable', 'string', 'max:60'],
             'plan' => ['required', 'string', 'exists:plans,key'],
@@ -140,6 +169,10 @@ class ColegioController extends Controller
         }
 
         $updateData = ['name' => $data['name'], 'plan' => $data['plan'], 'commercial' => $commercial];
+        $updateData += array_intersect_key($data, array_flip(['departamento', 'municipio', 'referencia_publica']));
+        if (array_key_exists('departamento', $data) && $data['departamento'] !== $tenant->departamento && ! array_key_exists('municipio', $data)) {
+            $updateData['municipio'] = null;
+        }
         if (isset($data['legal_name'])) {
             $updateData['legal_name'] = $data['legal_name'];
         }
@@ -193,6 +226,7 @@ class ColegioController extends Controller
                 'name' => $tenant->name,
                 'slug' => $tenant->slug,
                 'legal_name' => $tenant->legal_name,
+                ...$tenant->only(['departamento', 'municipio', 'referencia_publica']),
                 'nit' => $tenant->nit,
                 'plan' => $tenant->plan,
                 'subscription' => $tenant->commercial,
@@ -397,8 +431,9 @@ class ColegioController extends Controller
             'plan' => $tenant->plan,
             'status' => $tenant->status,
             'subscription' => $tenant->commercial,
-            'subdomain' => $tenant->slug.'.localhost',
+            'subdomain' => $tenant->slug.'.'.config('frontend.base_domain'),
             'created_at' => $tenant->created_at?->toIso8601String(),
+            ...$tenant->only(['departamento', 'municipio', 'referencia_publica']),
         ];
     }
 

@@ -22,15 +22,31 @@ use RuntimeException;
  */
 class TenantProvisioner
 {
+    public static function unavailableSlugs(array $slugs): array
+    {
+        $tenants = Tenant::query()->whereIn('slug', $slugs)->pluck('slug')->all();
+        $domains = (new Tenant)->getConnection()->table('domains')->whereIn('domain', $slugs)->pluck('domain')->all();
+
+        return array_values(array_intersect($slugs, ['app', ...$tenants, ...$domains]));
+    }
+
     /**
      * @param  array{name:string, slug:string, rector_email:string, rector_name?:?string, plan?:?string, legal_name?:?string, nit?:?string}  $data
      * @return array{tenant: Tenant, password: string}
      */
     public function provision(array $data): array
     {
+        if (app()->environment('compartido')) {
+            // A blank PostgreSQL server must receive every tenant migration over the network.
+            set_time_limit(900);
+        }
         $slug = Str::slug($data['slug']);
 
-        if (Tenant::where('slug', $slug)->exists()) {
+        if ($slug === 'app') {
+            throw new RuntimeException('El subdominio app está reservado para la plataforma.');
+        }
+
+        if (self::unavailableSlugs([$slug])) {
             throw new RuntimeException("Ya existe un colegio con el slug '{$slug}'.");
         }
 
@@ -46,6 +62,9 @@ class TenantProvisioner
             'name' => $data['name'],
             'slug' => $slug,
             'legal_name' => $data['legal_name'] ?? null,
+            'departamento' => $data['departamento'] ?? null,
+            'municipio' => $data['municipio'] ?? null,
+            'referencia_publica' => $data['referencia_publica'] ?? null,
             'nit' => $data['nit'] ?? null,
             'plan' => $data['plan'] ?? Tenant::PLAN_ESTANDAR,
             'status' => Tenant::STATUS_PROVISIONING,

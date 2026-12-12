@@ -56,7 +56,7 @@ final class SedeConfigurationTest extends TestCase
         $this->school = app(TenantProvisioner::class)->provision(['name' => 'Prueba sedes', 'slug' => 'prueba-sedes',
             'plan' => 'premium', 'rector_email' => 'rector@sedes.test'])['tenant'];
         $this->school->update(['status' => 'active', 'commercial' => ['students' => 200, 'sites' => 3, 'addons' => []]]);
-        $this->base = 'http://prueba-sedes.localhost/api/estructura/sedes';
+        $this->base = self::schoolUrl('prueba-sedes', '/api/estructura/sedes');
         $token = $this->school->run(function () {
             Sede::create(['nombre' => 'Principal', 'capacidad_maxima' => 100, 'estado' => 'activa']);
             $rector = User::where('role', 'rector')->firstOrFail();
@@ -78,6 +78,76 @@ final class SedeConfigurationTest extends TestCase
         }
         DB::setDefaultConnection(config('tenancy.database.central_connection'));
         parent::tearDown();
+    }
+
+    public function test_directory_visibility_requires_the_school_rector_and_can_be_revoked(): void
+    {
+        $config = self::schoolUrl($this->school->slug, '/api/config');
+        $this->getJson($config.'/datos-institucionales')->assertOk()->assertJsonPath('directorio_publico', false);
+        $this->putJson($config.'/directorio-publico', ['visible' => true])->assertOk()->assertJsonPath('directorio_publico', true);
+        $this->freshBrowserRequest();
+        $this->getJson($config.'/datos-institucionales')->assertOk()->assertJsonPath('directorio_publico', true);
+        $this->putJson($config.'/directorio-publico', ['visible' => false])->assertOk();
+        $this->assertFalse($this->school->fresh()->public_directory);
+        $this->freshBrowserRequest();
+        $token = $this->school->run(function () {
+            $coordinator = User::where('role', 'coord_combinado')->firstOrFail();
+            $coordinator->givePermissionTo('academico.configurar');
+            return $coordinator->createToken('test')->plainTextToken;
+        });
+        $this->withToken($token)->getJson($config.'/datos-institucionales')->assertOk()->assertJsonPath('directorio_publico', null);
+        $this->putJson($config.'/directorio-publico', ['visible' => true])->assertForbidden();
+        $this->assertFalse($this->school->fresh()->public_directory);
+    }
+
+    public function test_directory_subdomain_cannot_be_assigned_to_a_second_school(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage("Ya existe un colegio con el slug 'prueba-sedes'.");
+        app(TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => $this->school->slug,
+            'rector_email' => 'rector@otro.test']);
+    }
+
+    public function test_homonymous_schools_are_created_separately_and_located_in_the_public_directory(): void
+    {
+        $admin = User::create(['name' => 'Administrador', 'email' => 'admin@directorio.test',
+            'password' => 'Administracion-123!', 'role' => 'superadmin', 'status' => 'active']);
+        $this->withToken($admin->createToken('test')->plainTextToken);
+        $schools = self::platformUrl('/api/colegios');
+        $lookup = self::platformUrl('/api/platform/colegios/subdominios').'?'.http_build_query([
+            'opciones' => ['inmaculada', 'inmaculada-soacha', 'app']]);
+        $body = ['name' => 'Inmaculada', 'slug' => 'inmaculada', 'departamento' => '41', 'municipio' => '41001',
+            'rector_email' => 'rector@neiva.test', 'plan' => 'estandar',
+            'subscription' => ['students' => 60, 'sites' => 1, 'addons' => []]];
+        $this->postJson($schools, $body)->assertCreated()->assertJsonPath('colegio.municipio', '41001');
+        $this->getJson($lookup)->assertOk()->assertExactJson(['ocupados' => ['inmaculada', 'app']]);
+        $this->postJson($schools, $body)->assertUnprocessable()->assertJsonValidationErrors('slug');
+        $this->postJson($schools, [...$body, 'slug' => 'inmaculada-soacha', 'municipio' => '25754'])
+            ->assertUnprocessable()->assertJsonValidationErrors('municipio');
+        $second = [...$body, 'slug' => 'inmaculada-soacha', 'departamento' => '25', 'municipio' => '25754',
+            'rector_email' => 'rector@soacha.test', 'referencia_publica' => 'San Mateo'];
+        $this->postJson($schools, $second)->assertCreated()->assertJsonPath('colegio.slug', 'inmaculada-soacha');
+        $this->putJson($schools.'/inmaculada-soacha', [...$second, 'municipio' => null])->assertOk()
+            ->assertJsonPath('colegio.slug', 'inmaculada-soacha')->assertJsonPath('colegio.municipio', null);
+        $this->putJson($schools.'/inmaculada-soacha', $second)->assertOk();
+        $this->assertSame(2, Tenant::where('name', 'Inmaculada')->count());
+        $this->flushHeaders();
+        $this->freshBrowserRequest();
+        $search = self::publicUrl('/api/publico/colegios/buscar');
+        $this->withHeader('Origin', self::publicUrl())->postJson($search, ['nombre' => 'Inmaculada'])
+            ->assertOk()->assertExactJson(['data' => []]);
+        foreach (['inmaculada', 'inmaculada-soacha'] as $slug) {
+            $this->flushHeaders();
+            $this->freshBrowserRequest();
+            $token = Tenant::where('slug', $slug)->sole()->run(fn () => User::where('role', 'rector')->sole()->createToken('test')->plainTextToken);
+            $this->withToken($token)->putJson(self::schoolUrl($slug, '/api/config/directorio-publico'), ['visible' => true])->assertOk();
+        }
+        $this->freshBrowserRequest();
+        $this->flushHeaders();
+        $this->withHeader('Origin', self::publicUrl())->postJson($search, ['nombre' => 'Inmaculada'])->assertOk()
+            ->assertJsonCount(2, 'data')->assertJsonPath('data.0.subdominio', 'inmaculada')->assertJsonPath('data.0.municipio', 'Neiva')
+            ->assertJsonPath('data.1.subdominio', 'inmaculada-soacha')->assertJsonPath('data.1.municipio', 'Soacha')
+            ->assertJsonPath('data.1.referencia_publica', 'San Mateo');
     }
 
     private function input(array $changes = []): array
@@ -117,7 +187,7 @@ final class SedeConfigurationTest extends TestCase
 
     public function test_institution_inputs_validate_first_creation_and_updates_in_both_entry_points(): void
     {
-        $base = 'http://prueba-sedes.localhost/api';
+        $base = self::schoolUrl('prueba-sedes', '/api');
         $good = ['nombre' => 'Colegio 7 de Agosto "José Martí"', 'nit' => '900.123.456-7',
             'resolucion_men' => 'Resolución 0123 de 2026 / MEN', 'direccion' => 'Carrera 7 # 12-34, apto. 2',
             'telefono' => '3001234567', 'correo' => 'contacto@example.test'];
@@ -168,7 +238,7 @@ final class SedeConfigurationTest extends TestCase
         foreach ($bad as $changes) {
             $this->putJson($url, $this->input($changes))->assertUnprocessable()->assertJsonValidationErrors(array_key_first($changes) === 'categorias' ? 'categorias.0' : array_key_first($changes));
             $this->getJson($url)->assertOk()->assertJsonPath('data.nombre', 'Sede 7 de Agosto')
-                ->assertJsonPath('data.telefono', '+573001234567')->assertJsonPath('data.tenant_domain', 'fase-2.prueba-sedes.localhost');
+                ->assertJsonPath('data.telefono', '+573001234567')->assertJsonPath('data.tenant_domain', 'fase-2.prueba-sedes.'.config('frontend.base_domain'));
         }
         $this->putJson($url, $this->input(['nombre' => 'Sede San José (2)', 'slug' => 'fase-2', 'direccion' => 'Carrera 7 # 12-34']))
             ->assertOk()->assertJsonPath('data.nombre', 'Sede San José (2)');
@@ -233,8 +303,8 @@ final class SedeConfigurationTest extends TestCase
         $this->completeInstitution($this->school);
         $this->completeInstitution($child);
         $this->withMiddleware(EnsureOnboardingComplete::class)->withCredentials()->withoutHeader('Authorization');
-        $parentBase = 'http://prueba-sedes.localhost/api';
-        $childBase = 'http://norte.prueba-sedes.localhost/api';
+        $parentBase = self::schoolUrl('prueba-sedes', '/api');
+        $childBase = self::schoolUrl('norte.prueba-sedes', '/api');
 
         foreach (['rector', 'coord_academico', 'coord_convivencia', 'coord_combinado'] as $index => $role) {
             $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.'.($index + 20)]);
@@ -250,11 +320,11 @@ final class SedeConfigurationTest extends TestCase
                 return $user->email;
             });
             $this->freshBrowserRequest();
-            $this->withHeader('Origin', 'http://prueba-sedes.localhost');
+            $this->withHeader('Origin', self::schoolUrl('prueba-sedes'));
             $parentLogin = $this->postJson($parentBase.'/login', ['email' => $email, 'password' => 'Sedes-Test-123!'])->assertOk();
             $parentCookies = $this->browserCookies($parentLogin);
             $this->freshBrowserRequest();
-            $this->withHeader('Origin', 'http://norte.prueba-sedes.localhost');
+            $this->withHeader('Origin', self::schoolUrl('norte.prueba-sedes'));
             $login = $this->postJson($childBase.'/login', ['email' => $email, 'password' => 'Sedes-Test-123!'])
                 ->assertOk()->assertJsonPath('user.onboarding.required', false);
             $cookies = $this->browserCookies($login);
@@ -275,10 +345,10 @@ final class SedeConfigurationTest extends TestCase
             $this->freshBrowserRequest();
             $this->getJson($childBase.'/me')->assertOk()->assertJsonPath('user.id', $identity)->assertJsonPath('user.phone', '+573001234567');
 
-            $this->withUnencryptedCookies($parentCookies)->withHeader('Origin', 'http://prueba-sedes.localhost');
+            $this->withUnencryptedCookies($parentCookies)->withHeader('Origin', self::schoolUrl('prueba-sedes'));
             $this->freshBrowserRequest();
             $this->getJson($parentBase.'/me')->assertOk()->assertJsonPath('user.id', $parentLogin->json('user.id'));
-            $this->withUnencryptedCookies($childCookies)->withHeader('Origin', 'http://norte.prueba-sedes.localhost');
+            $this->withUnencryptedCookies($childCookies)->withHeader('Origin', self::schoolUrl('norte.prueba-sedes'));
             $this->freshBrowserRequest();
             $this->getJson($childBase.'/me')->assertOk()->assertJsonPath('user.id', $identity);
         }
@@ -292,12 +362,12 @@ final class SedeConfigurationTest extends TestCase
         $this->postJson($this->base, $this->input(['municipio' => '11001']))->assertUnprocessable();
         $this->postJson($this->base, $this->input(['coordinador_token' => str_repeat('x', 24)]))->assertNotFound();
         $response = $this->postJson($this->base, $this->input())->assertCreated()->assertHeader('X-Notification-Record')
-            ->assertJsonPath('data.tenant_domain', 'norte.prueba-sedes.localhost')->assertJsonPath('data.coordinador_name', 'Coordinador');
+            ->assertJsonPath('data.tenant_domain', 'norte.prueba-sedes.'.config('frontend.base_domain'))->assertJsonPath('data.coordinador_name', 'Coordinador');
         $this->assertDoesNotMatchRegularExpression('/"(?:id|tenant_id|coordinador_id)"\s*:/', $response->getContent());
         $url = $this->base.'/'.$response->json('data.url_token');
         $this->getJson($this->base.'/opciones')->assertOk()->assertJsonPath('capacidad.disponibles', 0);
         $this->putJson($url, $this->input(['nombre' => 'Sur', 'slug' => 'sur', 'estado' => 'mantenimiento', 'capacidad_maxima' => 80]))
-            ->assertOk()->assertJsonPath('data.tenant_domain', 'sur.prueba-sedes.localhost')->assertJsonPath('data.estado', 'mantenimiento');
+            ->assertOk()->assertJsonPath('data.tenant_domain', 'sur.prueba-sedes.'.config('frontend.base_domain'))->assertJsonPath('data.estado', 'mantenimiento');
         $this->getJson($this->base.'/opciones')->assertOk()->assertJsonPath('capacidad.disponibles', 20);
         $this->school->run(fn () => $this->assertDatabaseHas('user_notification_records', ['event' => 'structure.sede.update']));
     }
@@ -307,7 +377,7 @@ final class SedeConfigurationTest extends TestCase
         $options = $this->getJson($this->base.'/opciones')->assertOk()
             ->assertJsonPath('celular_pais', 'CO')->assertJsonPath('coordinadores.0.rol', 'coord_combinado');
         $this->assertDoesNotMatchRegularExpression('/"(?:id|coordinador_id)"\s*:/', $options->getContent());
-        $catalog = $this->getJson('http://prueba-sedes.localhost/api/contact-options')->assertOk()->json('countries');
+        $catalog = $this->getJson(self::schoolUrl('prueba-sedes', '/api/contact-options'))->assertOk()->json('countries');
         $this->assertSame([10], collect($catalog)->firstWhere('country', 'CO')['lengths']);
         $this->assertSame('1', collect($catalog)->firstWhere('country', 'US')['calling_code']);
         foreach (['300123456', '30012345678', '573001234567', '+12015550123', 'abcdefghij'] as $invalid) {
@@ -324,7 +394,7 @@ final class SedeConfigurationTest extends TestCase
         $this->putJson($this->base.'/'.$created->json('data.url_token'), $this->input(['telefono' => '2015550123']))
             ->assertOk()->assertJsonPath('data.telefono', '+12015550123');
 
-        $profile = 'http://prueba-sedes.localhost/api/account/profile';
+        $profile = self::schoolUrl('prueba-sedes', '/api/account/profile');
         $name = $this->school->run(fn () => User::where('role', 'rector')->value('name'));
         $this->school->run(fn () => User::where('role', 'rector')->update(['phone' => '300123456789']));
         $this->putJson($profile, ['name' => $name, 'phone' => '300123456789'])
@@ -337,7 +407,7 @@ final class SedeConfigurationTest extends TestCase
             ->assertOk()->assertJsonPath('user.phone', '+573001234567');
         $this->putJson($profile, ['name' => $name, 'phone' => '+12015550123'])
             ->assertOk()->assertJsonPath('user.phone', '+12015550123');
-        $this->getJson('http://prueba-sedes.localhost/api/account')->assertOk()->assertJsonPath('user.phone', '+12015550123');
+        $this->getJson(self::schoolUrl('prueba-sedes', '/api/account'))->assertOk()->assertJsonPath('user.phone', '+12015550123');
         $this->putJson($profile, ['name' => $name, 'phone' => null])->assertOk()->assertJsonPath('user.phone', null);
     }
 
@@ -372,7 +442,7 @@ final class SedeConfigurationTest extends TestCase
         $child = Tenant::where('parent_id', $this->school->id)->firstOrFail();
         $this->withoutHeader('Authorization');
         $this->app['auth']->forgetGuards();
-        $childBase = 'http://norte.prueba-sedes.localhost/api';
+        $childBase = self::schoolUrl('norte.prueba-sedes', '/api');
         $this->postJson($childBase.'/login', ['email' => 'rector@sedes.test', 'password' => 'wrong'])->assertUnprocessable();
         $this->postJson($childBase.'/login', ['email' => 'rector@sedes.test', 'password' => 'Sedes-Test-123!'])->assertOk()->assertCookie('school_saas_tenant');
         $child->run(function () {
@@ -439,19 +509,19 @@ final class SedeConfigurationTest extends TestCase
         $token = $actor->createToken('platform')->plainTextToken;
         $this->withHeader('Authorization', 'Bearer '.$token);
         $this->app['auth']->forgetGuards();
-        $this->putJson('http://localhost/api/platform/contact-setting', ['whatsapp' => 'javascript:bad'])->assertUnprocessable();
-        $this->getJson('http://localhost/api/contact-options')->assertOk();
-        $this->putJson('http://localhost/api/platform/contact-setting', ['whatsapp' => '30012345678', 'phone_country' => 'CO'])
+        $this->putJson(self::platformUrl('/api/platform/contact-setting'), ['whatsapp' => 'javascript:bad'])->assertUnprocessable();
+        $this->getJson(self::platformUrl('/api/contact-options'))->assertOk();
+        $this->putJson(self::platformUrl('/api/platform/contact-setting'), ['whatsapp' => '30012345678', 'phone_country' => 'CO'])
             ->assertUnprocessable()->assertJsonValidationErrors('whatsapp');
-        $this->putJson('http://localhost/api/platform/contact-setting', ['whatsapp' => '20155501234', 'phone_country' => 'US'])
+        $this->putJson(self::platformUrl('/api/platform/contact-setting'), ['whatsapp' => '20155501234', 'phone_country' => 'US'])
             ->assertUnprocessable()->assertJsonValidationErrors('whatsapp');
-        $this->putJson('http://localhost/api/platform/contact-setting', ['whatsapp' => '2015550123', 'phone_country' => 'US'])
+        $this->putJson(self::platformUrl('/api/platform/contact-setting'), ['whatsapp' => '2015550123', 'phone_country' => 'US'])
             ->assertOk()->assertJsonPath('url', 'https://wa.me/12015550123');
-        $this->getJson('http://localhost/api/platform/contact-setting')->assertOk()->assertJsonPath('whatsapp', '12015550123');
-        $this->putJson('http://localhost/api/platform/contact-setting', ['whatsapp' => null])->assertOk()->assertJsonPath('url', null);
-        $this->putJson('http://localhost/api/platform/contact-setting', ['whatsapp' => '573001234567'])
+        $this->getJson(self::platformUrl('/api/platform/contact-setting'))->assertOk()->assertJsonPath('whatsapp', '12015550123');
+        $this->putJson(self::platformUrl('/api/platform/contact-setting'), ['whatsapp' => null])->assertOk()->assertJsonPath('url', null);
+        $this->putJson(self::platformUrl('/api/platform/contact-setting'), ['whatsapp' => '573001234567'])
             ->assertOk()->assertJsonPath('url', 'https://wa.me/573001234567');
-        $url = 'http://localhost/api/colegios/prueba-sedes/sedes';
+        $url = self::platformUrl('/api/colegios/prueba-sedes/sedes');
         $this->getJson($url.'/opciones')->assertOk()->assertJsonPath('contacto.whatsapp', '573001234567');
         $this->postJson($url, $this->input(['capacidad_maxima' => 101]))->assertUnprocessable();
         $created = $this->postJson($url, $this->input())->assertCreated();
@@ -471,15 +541,15 @@ final class SedeConfigurationTest extends TestCase
         });
         $this->withHeader('Authorization', 'Bearer '.$bearer);
         $this->app['auth']->forgetGuards();
-        $this->postJson('http://norte.prueba-sedes.localhost/api/account/password', [
+        $this->postJson(self::schoolUrl('norte.prueba-sedes', '/api/account/password'), [
             'current_password' => 'Sedes-Test-123!', 'new_password' => 'New-Sedes-Password-123!',
             'new_password_confirmation' => 'New-Sedes-Password-123!',
         ])->assertOk()->assertCookie('school_saas_tenant');
         $this->school->run(fn () => $this->assertTrue(Hash::check('New-Sedes-Password-123!', User::where('role', 'rector')->firstOrFail()->password)));
         $this->withoutHeader('Authorization');
         $this->app['auth']->forgetGuards();
-        $this->postJson('http://norte.prueba-sedes.localhost/api/login', ['email' => 'rector@sedes.test', 'password' => 'Sedes-Test-123!'])->assertUnprocessable();
-        $this->postJson('http://norte.prueba-sedes.localhost/api/login', ['email' => 'rector@sedes.test', 'password' => 'New-Sedes-Password-123!'])->assertOk();
+        $this->postJson(self::schoolUrl('norte.prueba-sedes', '/api/login'), ['email' => 'rector@sedes.test', 'password' => 'Sedes-Test-123!'])->assertUnprocessable();
+        $this->postJson(self::schoolUrl('norte.prueba-sedes', '/api/login'), ['email' => 'rector@sedes.test', 'password' => 'New-Sedes-Password-123!'])->assertOk();
     }
 
     public function test_existing_student_sessions_are_blocked_by_site_state(): void
@@ -495,11 +565,11 @@ final class SedeConfigurationTest extends TestCase
         });
         $this->withHeader('Authorization', 'Bearer '.$token);
         $this->app['auth']->forgetGuards();
-        $this->getJson('http://norte.prueba-sedes.localhost/api/me')->assertOk();
+        $this->getJson(self::schoolUrl('norte.prueba-sedes', '/api/me'))->assertOk();
         foreach (['mantenimiento', 'inactiva'] as $status) {
             $this->school->run(fn () => Sede::where('tenant_id', $child->id)->update(['estado' => $status]));
             $this->app['auth']->forgetGuards();
-            $this->getJson('http://norte.prueba-sedes.localhost/api/me')->assertForbidden();
+            $this->getJson(self::schoolUrl('norte.prueba-sedes', '/api/me'))->assertForbidden();
         }
         $child->run(function () {
             $this->expectException(HttpException::class);
@@ -520,7 +590,7 @@ final class SedeConfigurationTest extends TestCase
         });
         $this->withoutHeader('Authorization');
         $this->app['auth']->forgetGuards();
-        $url = 'http://norte.prueba-sedes.localhost/api';
+        $url = self::schoolUrl('norte.prueba-sedes', '/api');
         $credentials = ['email' => 'rector@sedes.test', 'password' => 'Sedes-Test-123!'];
         $this->postJson($url.'/login', $credentials)->assertUnprocessable()->assertJsonPath('mfa_required', true);
         $this->postJson($url.'/login', [...$credentials, 'code' => 'abcdef0123456789abcd'])
@@ -537,10 +607,10 @@ final class SedeConfigurationTest extends TestCase
         $principal = $this->getJson($this->base)->assertOk()->json('data.0.url_token');
         $database = $this->school->database()->getName();
         $this->putJson($this->base.'/'.$principal, $this->input(['nombre' => 'Principal renovada', 'slug' => 'renovado']))
-            ->assertOk()->assertJsonPath('data.tenant_domain', 'renovado.localhost');
+            ->assertOk()->assertJsonPath('data.tenant_domain', 'renovado.'.config('frontend.base_domain'));
         $this->assertSame($database, $this->school->fresh()->database()->getName());
-        $this->getJson('http://renovado.localhost/api/estructura/sedes')->assertOk()
-            ->assertJsonPath('data.1.tenant_domain', 'norte.renovado.localhost');
+        $this->getJson(self::schoolUrl('renovado', '/api/estructura/sedes'))->assertOk()
+            ->assertJsonPath('data.1.tenant_domain', 'norte.renovado.'.config('frontend.base_domain'));
     }
 
     public function test_failed_database_provisioning_releases_capacity_and_can_be_retried(): void
