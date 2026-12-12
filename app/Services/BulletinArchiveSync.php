@@ -11,6 +11,7 @@ use App\Support\Audit\AuditLogger;
 use App\Support\Storage\StorageService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 
 final class BulletinArchiveSync
 {
@@ -53,7 +54,9 @@ final class BulletinArchiveSync
             DB::afterCommit(function () use ($disk, $old, $root): void {
                 if (! BoletinEmision::where('pdf_path', $old)->exists()) {
                     $disk->delete($old);
-                    $this->removeEmptyParents($disk->path(dirname($old)), $disk->path($root));
+                    if ($disk->getAdapter() instanceof LocalFilesystemAdapter) {
+                        $this->removeEmptyParents($disk->path(dirname($old)), $disk->path($root));
+                    }
                 }
             });
 

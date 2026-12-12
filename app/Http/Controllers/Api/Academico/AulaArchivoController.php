@@ -15,6 +15,7 @@ use App\Services\AulaContentPolicy;
 use App\Services\AulaOfficeViewer;
 use App\Support\Audit\AuditLogger;
 use App\Support\OpaqueUrlToken as Token;
+use App\Support\Storage\DiskFile;
 use App\Support\Storage\StorageException;
 use App\Support\Storage\AulaStoragePath;
 use App\Support\Storage\StorageService;
@@ -59,7 +60,7 @@ final class AulaArchivoController extends Controller
         abort_unless($stored && str_starts_with($stored->mime, 'image/')
             && Storage::disk($stored->disk)->exists($stored->path), 404);
 
-        return response()->file(Storage::disk($stored->disk)->path($stored->path),
+        return DiskFile::respond($stored->disk, $stored->path,
             ['Content-Type' => $stored->mime, 'X-Content-Type-Options' => 'nosniff']);
     }
 
@@ -147,8 +148,8 @@ final class AulaArchivoController extends Controller
         $stored = StoredFilePublicToken::findForTenant((string) tenant()->id, $attachment->archivo_token);
         abort_unless($stored && Storage::disk($stored->disk)->exists($stored->path), 404);
         $safeName = str_replace(["\r", "\n", '"', '\\'], '_', $attachment->nombre) ?: 'archivo';
-        return response()->download(Storage::disk($stored->disk)->path($stored->path), $safeName,
-            ['Content-Type' => $stored->mime, 'X-Content-Type-Options' => 'nosniff']);
+        return DiskFile::respond($stored->disk, $stored->path,
+            ['Content-Type' => $stored->mime, 'X-Content-Type-Options' => 'nosniff'], $safeName);
     }
 
     public function verImagen(Request $request, string $token): BinaryFileResponse
@@ -161,7 +162,7 @@ final class AulaArchivoController extends Controller
         abort_unless($stored && in_array($stored->mime, ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], true)
             && Storage::disk($stored->disk)->exists($stored->path), 404);
 
-        return response()->file(Storage::disk($stored->disk)->path($stored->path),
+        return DiskFile::respond($stored->disk, $stored->path,
             ['Content-Type' => $stored->mime, 'X-Content-Type-Options' => 'nosniff']);
     }
 
@@ -176,7 +177,7 @@ final class AulaArchivoController extends Controller
             ['application/pdf', 'audio/mpeg', 'audio/ogg', 'video/mp4', 'video/webm'], true)
             && Storage::disk($stored->disk)->exists($stored->path), 404);
 
-        return response()->file(Storage::disk($stored->disk)->path($stored->path),
+        return DiskFile::respond($stored->disk, $stored->path,
             ['Content-Type' => $stored->mime, 'Content-Disposition' => 'inline',
                 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }

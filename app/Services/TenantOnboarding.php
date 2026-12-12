@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Academico\DatosInstitucionales;
 use App\Models\User;
 use App\Support\Storage\StorageService;
+use App\Support\Storage\DiskFile;
 use Illuminate\Support\Facades\Storage;
 
 final class TenantOnboarding
@@ -38,7 +39,7 @@ final class TenantOnboarding
 
         $institution ??= DatosInstitucionales::query()->first();
         $version = substr($institution?->logo_version
-            ?: hash_file('sha256', Storage::disk('tenant')->path($path)), 0, 12);
+            ?: DiskFile::sha256('tenant', $path), 0, 12);
 
         return '/api/branding/logo?v='.$version;
     }

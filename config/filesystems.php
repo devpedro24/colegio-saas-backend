@@ -1,5 +1,19 @@
 <?php
 
+$sharedTenantDisk = [
+    'driver' => 's3',
+    'key' => env('AWS_ACCESS_KEY_ID'),
+    'secret' => env('AWS_SECRET_ACCESS_KEY'),
+    'region' => env('AWS_DEFAULT_REGION', 'us-east-2'),
+    'bucket' => env('AWS_BUCKET'),
+    'endpoint' => env('AWS_ENDPOINT'),
+    'use_path_style_endpoint' => true,
+    'request_checksum_calculation' => 'when_required',
+    'response_checksum_validation' => 'when_required',
+    'throw' => false,
+    'report' => true,
+];
+
 return [
 
     /*
@@ -41,7 +55,7 @@ return [
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
-            'url' => env('APP_URL').'/storage',
+            'url' => env('APP_URL', \App\Support\CampusOrigin::configured()->platformUrl()).'/storage',
             'visibility' => 'public',
             'throw' => false,
             'report' => false,
@@ -65,7 +79,7 @@ return [
          | storage/app/tenants/<colegio>_<tenant_id>/... aislados entre colegios. El
          | pipeline (StorageService) impone whitelist MIME, antivirus y cuota.
          */
-        'tenant' => [
+        'tenant' => env('GIRGIT_SHARED_DEVELOPMENT', false) ? $sharedTenantDisk : [
             'driver' => 'local',
             'root' => storage_path('app/tenants'),
             'throw' => false,

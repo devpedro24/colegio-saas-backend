@@ -15,6 +15,7 @@
         "laravel/reverb": "^1.11",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^2.10.1",
+        "league/flysystem-aws-s3-v3": "3.*",
         "pragmarx/google2fa": "^9.0",
         "setasign/fpdf": "^1.8",
         "setasign/fpdi": "^2.6",
