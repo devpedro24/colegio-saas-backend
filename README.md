@@ -33,7 +33,7 @@ simulados y un canal privado aislado; no modifica colegios reales.
 
 ## Requisitos del entorno
 
-Para trasladar el entorno de desarrollo a Windows, coloca el backend y el frontend en carpetas hermanas. El [arranque con instalación](start-all-con-instalacion.bat) prepara las dependencias, restaura la copia privada en PostgreSQL y ejecuta las migraciones antes de iniciar los servicios habituales. La [guía de traslado](docs/TRASLADO_LOCAL_WINDOWS.md) explica qué llevar al equipo nuevo y cómo generar una copia posterior.
+Para trasladar el entorno de desarrollo a Windows, extrae el paquete privado, coloca la clave junto al [lanzador INICIAR-GIRCAMPUS](scripts/local/lanzadores/INICIAR-GIRCAMPUS.bat) y ábrelo. El lanzador clona los tres repositorios, instala las dependencias y restaura PostgreSQL y los archivos. La [guía de traslado](docs/TRASLADO_LOCAL_WINDOWS.md) explica el primer arranque y cómo generar otra copia.
 
 - PHP >= 8.2 con extensiones `pdo_pgsql` y `pgsql`
 - Composer 2.x
@@ -165,13 +165,20 @@ primer ingreso, `RN-AU-360`).
 - La migración anual protege históricos: si encuentra varios años con datos académicos que antes compartían catálogos, se detiene antes de modificar esos catálogos. Ese caso necesita remapeo histórico específico antes del despliegue; no se deben borrar ni recrear datos para forzarla.
 - Verifica el alta de un colegio y una sede nuevos en PostgreSQL de staging, además de un tenant existente migrado, antes de producción. Las pruebas automatizadas con SQLite no reemplazan esa verificación.
 
+### Solicitudes de demo
+
+Cada envío válido del formulario público se guarda en la base central antes de notificar por correo. El superadministrador puede consultar los datos del colegio y del contacto en **Configuración → Solicitudes de demo** y marcar la solicitud como revisada. La confirmación de la portada indica que la solicitud quedó registrada. Las solicitudes enviadas antes de crear la bandeja solo constan en el correo.
+
+El destinatario se guarda en **Ajustes de la cuenta → Solicitudes de demo**. Dejarlo vacío pausa los avisos por correo. En **Correo saliente de la plataforma**, el superadministrador configura el servidor, el puerto, el remitente, el usuario SMTP y la clave. **Probar y guardar** verifica la conexión TLS antes de sustituir las credenciales. La clave queda cifrada en la base central. Se pueden habilitar servidores adicionales con `PLATFORM_SMTP_HOSTS`. Mientras no haya una conexión guardada, se utiliza el transporte central de `MAIL_MAILER`.
+
 ### Probar el aislamiento
 
 Con el servidor arriba (`http://127.0.0.1:8000`):
 
 | Contexto | Cómo |
 |---|---|
-| Central (plataforma) | `Host: localhost` → lista de colegios |
+| Portada pública (Vite) | `http://localhost:5173/` |
+| Central (plataforma) | `http://app.localhost:5173/auth` → acceso de administración |
 | Colegio | `Host: colegio-san-jose.localhost` → datos de **su** BD |
 
 ```bash

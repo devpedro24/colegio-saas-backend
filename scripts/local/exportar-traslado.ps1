@@ -66,6 +66,19 @@ try {
     foreach ($item in 'bin','lib','share','server_license.txt','commandlinetools_3rd_party_licenses.txt') {
         Copy-Item -LiteralPath "$pgHome\$item" -Destination "$runtimes\pgsql" -Recurse
     }
+    $versions = [ordered]@{}
+    foreach ($name in 'colegio-saas-backend','colegio-saas-frontend','documentacion-girgit') {
+        $sha = & git -C (Join-Path $workspace $name) rev-parse HEAD
+        if ($LASTEXITCODE -or $sha -notmatch '^[0-9a-f]{40}$') { throw "No se pudo identificar la revision de $name." }
+        $versions[$name] = $sha
+    }
+    [IO.File]::WriteAllText("$staging\versiones.json", ($versions | ConvertTo-Json))
+    Copy-Item -LiteralPath "$PSScriptRoot\preparar-repositorios.ps1" -Destination $staging
+    $launcher = Join-Path (Split-Path $Destino) 'INICIAR-GIRCAMPUS.bat'
+    $template = "$PSScriptRoot\lanzadores\INICIAR-GIRCAMPUS.bat"
+    if (Test-Path -LiteralPath $launcher) {
+        if ((Get-FileHash $launcher).Hash -ne (Get-FileHash $template).Hash) { throw 'Use una carpeta nueva para el lanzador de esta entrega.' }
+    } else { Copy-Item -LiteralPath $template -Destination $launcher }
     [IO.Directory]::Move($staging, $Destino)
     Write-Host "Traslado: $Destino"
     Write-Host "Clave separada: $keyFile"
