@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use Closure;
-use Illuminate\Support\Str;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomain as DomainMiddleware;
 use Stancl\Tenancy\Middleware\InitializeTenancyByDomainOrSubdomain as BaseMiddleware;
 
@@ -23,8 +22,11 @@ class InitializeTenancyByDomainOrSubdomain extends BaseMiddleware
      */
     public function handle($request, Closure $next)
     {
-        if (Str::endsWith($request->getHost(), config('tenancy.central_domains'))) {
-            return app(InitializeTenancyBySubdomain::class)->handle($request, $next);
+        $host = $request->getHost();
+        foreach (config('tenancy.base_domains') as $base) {
+            if ($host === $base || str_ends_with($host, '.'.$base)) {
+                return app(InitializeTenancyBySubdomain::class)->handle($request, $next);
+            }
         }
 
         return app(DomainMiddleware::class)->handle($request, $next);

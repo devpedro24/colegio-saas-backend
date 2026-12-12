@@ -53,7 +53,7 @@ class CreateTenant extends Command
         $this->table(['Campo', 'Valor'], [
             ['Tenant ID (UUID)', $tenant->id],
             ['Base de datos', 'tenant'.$tenant->id],
-            ['Subdominio', $tenant->slug.'.localhost'],
+            ['Subdominio', $tenant->slug.'.'.config('frontend.base_domain')],
             ['Rector', (string) $this->argument('rector_email')],
             ['Contrasena temporal', $tempPassword],
         ]);

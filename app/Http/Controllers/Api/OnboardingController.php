@@ -14,6 +14,7 @@ use App\Support\Audit\AuditLogger;
 use App\Support\InstitutionInput;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Support\Storage\DiskFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -103,10 +104,10 @@ class OnboardingController extends Controller
 
         $institution = DatosInstitucionales::query()->first();
         $version = substr($institution?->logo_version
-            ?: hash_file('sha256', Storage::disk('tenant')->path($path)), 0, 12);
+            ?: DiskFile::sha256('tenant', $path), 0, 12);
         abort_if($request->has('v') && $request->query('v') !== $version, 404);
 
-        $response = response()->file(Storage::disk('tenant')->path($path), [
+        $response = DiskFile::respond('tenant', $path, [
             'Content-Type' => 'image/png',
             'Cache-Control' => $request->has('v') ? 'public, max-age=31536000, immutable' : 'public, no-cache',
             'X-Content-Type-Options' => 'nosniff',

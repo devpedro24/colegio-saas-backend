@@ -30,25 +30,16 @@ class InitializeTenancyBySubdomain extends BaseMiddleware
         $isLocalhost = count($parts) === 1;
         $isIpAddress = count(array_filter($parts, 'is_numeric')) === count($parts);
         $isACentralDomain = in_array($hostname, config('tenancy.central_domains'), true);
-        $thirdPartyDomain = ! Str::endsWith($hostname, config('tenancy.central_domains'));
-
-        if ($isACentralDomain || $isLocalhost || $isIpAddress || $thirdPartyDomain) {
+        if ($isACentralDomain || $isLocalhost || $isIpAddress) {
             return new NotASubdomainException($hostname);
         }
 
-        $domain = $hostname;
-
-        foreach (config('tenancy.central_domains') as $centralDomain) {
+        foreach (config('tenancy.base_domains') as $centralDomain) {
             if (Str::endsWith($hostname, '.'.$centralDomain)) {
-                $domain = rtrim(Str::beforeLast($hostname, $centralDomain), '.');
-                break;
+                return Str::beforeLast($hostname, '.'.$centralDomain);
             }
         }
 
-        if ($domain === '') {
-            return new NotASubdomainException($hostname);
-        }
-
-        return $domain;
+        return new NotASubdomainException($hostname);
     }
 }

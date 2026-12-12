@@ -56,7 +56,7 @@ class CreateSuperAdmin extends Command
         $this->table(['Campo', 'Valor'], [
             ['Correo', $email],
             ['Contrasena', $password],
-            ['Ingreso', 'http://localhost:5173'],
+            ['Ingreso', config('frontend.platform_url').'/auth'],
         ]);
 
         return self::SUCCESS;

@@ -21,8 +21,32 @@ final class ResolveBrowserSession
 
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $request->is('api/*')) {
+        $public = in_array($request->getHost(), config('frontend.public_hosts'), true);
+        if (! $request->is('api', 'api/*')) {
+            if ($public && ($request->isMethod('GET') || $request->isMethod('HEAD')) && ! $request->is('up')) {
+                return redirect()->away(config('frontend.url').'/');
+            }
             return $next($request);
+        }
+
+        $publicForm = $public && $request->isMethod('POST') && $request->is('api/publico/colegio', 'api/publico/colegios/buscar', 'api/publico/demo');
+        if ($request->is('api/publico/*') && ! $publicForm) {
+            return response()->json(['message' => 'Recurso no disponible.'], 404);
+        }
+        if ($publicForm && (! $request->isJson() || ! $request->headers->has('Origin'))) {
+            return response()->json(['message' => 'Solicitud no válida.'], 403);
+        }
+
+        if ($publicForm) {
+            $request->headers->set('Accept', 'application/json');
+        }
+
+        $central = $request->getHost() === config('frontend.platform_domain');
+        if (! $publicForm && ! $central && ($public || in_array($request->getHost(), config('tenancy.base_domains'), true))) {
+            $officeHost = parse_url((string) config('storage.aula_office_backend_url'), PHP_URL_HOST);
+            if ($request->getHost() !== $officeHost || ! $request->is('api/aula/office-file/*/download', 'api/aula/office-callback')) {
+                return response()->json(['message' => 'Recurso no disponible.'], 404);
+            }
         }
 
         $origin = $request->headers->get('Origin');
@@ -37,11 +61,10 @@ final class ResolveBrowserSession
         }
 
         // Clients explicitly using Bearer keep the legacy API contract for the transition.
-        if ($request->bearerToken() !== null || $this->publicCredentialRoute($request)) {
+        if ($publicForm || $request->bearerToken() !== null || $this->publicCredentialRoute($request)) {
             return $next($request);
         }
 
-        $central = in_array($request->getHost(), config('tenancy.central_domains'), true);
         $impersonating = $central && ! $this->platformPath($request);
         $name = $central
             ? ($impersonating ? BrowserAuthCookies::IMPERSONATION : BrowserAuthCookies::PLATFORM)

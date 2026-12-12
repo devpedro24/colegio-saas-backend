@@ -16,6 +16,7 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Services\TenantPlanAccess;
 use App\Support\Audit\AuditLogger;
+use App\Support\CampusOrigin;
 use App\Support\OpaqueUrlToken;
 use App\Support\PasswordPolicy;
 use Carbon\CarbonImmutable;
@@ -55,7 +56,7 @@ final class EnrollmentIntake
 
     public function baseUrl(): string
     {
-        $parts = parse_url(config('frontend.url'));
+        $origin = new CampusOrigin(config('frontend.url'));
         $domain = tenant()->domains()->value('domain');
         abort_unless($domain, 422, __('El colegio necesita un dominio de acceso.'));
         // Sede registrations may be relative (norte.colegio), not full hosts.
@@ -64,11 +65,11 @@ final class EnrollmentIntake
             $root = Tenant::findOrFail($root->parent_id);
         }
         $rootDomain = $root->domains()->value('domain') ?? $domain;
-        if (! str_contains($rootDomain, '.') && ! Str::endsWith($domain, '.'.($parts['host'] ?? 'localhost'))) {
-            $domain .= '.'.($parts['host'] ?? 'localhost');
+        if (! str_contains($rootDomain, '.') && ! Str::endsWith($domain, '.'.$origin->host)) {
+            $domain .= '.'.$origin->host;
         }
 
-        return ($parts['scheme'] ?? 'https').'://'.$domain.(isset($parts['port']) ? ':'.$parts['port'] : '');
+        return $origin->url($domain);
     }
 
     public function campaign(Campana $c, ?array $snapshot = null): array

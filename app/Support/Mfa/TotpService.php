@@ -15,7 +15,7 @@ use PragmaRX\Google2FA\Google2FA;
  */
 final class TotpService
 {
-    private const ISSUER = 'Colegio SaaS';
+    private const ISSUER = 'GirCampus';
 
     /**
      * Tolerancia de desfase de reloj: se aceptan codigos de +/- 1 ventana

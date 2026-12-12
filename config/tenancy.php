@@ -13,6 +13,10 @@ use Stancl\Tenancy\TenantDatabaseManagers\MySQLDatabaseManager;
 use Stancl\Tenancy\TenantDatabaseManagers\PostgreSQLDatabaseManager;
 use Stancl\Tenancy\TenantDatabaseManagers\SQLiteDatabaseManager;
 
+$baseDomain = \App\Support\CampusOrigin::configured()->host;
+$aliases = explode(',', (string) env('TENANCY_CENTRAL_DOMAINS', $baseDomain === 'localhost' ? '127.0.0.1,host.docker.internal' : ''));
+$baseDomains = array_values(array_unique(array_filter(array_merge([$baseDomain], array_map('trim', $aliases)))));
+
 return [
     'tenant_model' => Tenant::class,
     'id_generator' => ShortTenantIdGenerator::class,
@@ -24,8 +28,8 @@ return [
      *
      * Only relevant if you're using the domain or subdomain identification middleware.
      */
-    'central_domains' => array_values(array_filter(array_map('trim',
-        explode(',', (string) env('TENANCY_CENTRAL_DOMAINS', '127.0.0.1,localhost'))))),
+    'base_domains' => $baseDomains,
+    'central_domains' => array_merge($baseDomains, ['app.'.$baseDomain]),
 
     /**
      * Tenancy bootstrappers are executed when tenancy is initialized.

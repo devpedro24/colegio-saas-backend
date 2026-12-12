@@ -48,10 +48,7 @@ class SedeProvisioner
     {
         $slug = Str::slug($data['slug']);
 
-        $colegioDomain = $colegio->domains()->first()?->domain;
-        if ($colegioDomain === null) {
-            $colegioDomain = $colegio->slug.'.localhost';
-        }
+        $colegioDomain = $colegio->domains()->first()?->domain ?? $colegio->slug;
 
         $domain = $slug.'.'.$colegioDomain;
 

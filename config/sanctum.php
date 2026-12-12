@@ -1,9 +1,13 @@
 <?php
 
+use App\Support\CampusOrigin;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Laravel\Sanctum\Http\Middleware\AuthenticateSession;
-use Laravel\Sanctum\Sanctum;
+
+$origin = CampusOrigin::configured();
+$port = parse_url($origin->url(), PHP_URL_PORT);
+$port = $port ? ':'.$port : '';
 
 return [
 
@@ -18,12 +22,10 @@ return [
     |
     */
 
-    'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
-        '%s%s',
-        'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1',
-        Sanctum::currentApplicationUrlWithPort(),
-        // Sanctum::currentRequestHost(),
-    ))),
+    'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', implode(',', [
+        $origin->host.$port,
+        'app.'.$origin->host.$port,
+    ]))),
 
     /*
     |--------------------------------------------------------------------------

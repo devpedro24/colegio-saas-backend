@@ -6,7 +6,7 @@ return [
     'paths' => ['api/*'],
     'allowed_methods' => ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     'allowed_origins' => array_values(array_filter(array_map('trim', explode(',',
-        (string) env('CORS_ALLOWED_ORIGINS', env('FRONTEND_URL', 'http://localhost:5173')))))),
+        (string) env('CORS_ALLOWED_ORIGINS', \App\Support\CampusOrigin::configured()->url().','.\App\Support\CampusOrigin::configured()->platformUrl()))))),
     'allowed_origins_patterns' => [],
     'allowed_headers' => ['Content-Type', 'Accept', 'X-CSRF-Token', 'X-Requested-With', 'Authorization'],
     'exposed_headers' => [],

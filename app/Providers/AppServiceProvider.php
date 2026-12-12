@@ -8,6 +8,7 @@ use App\Services\Ingreso\EnrollmentIntake;
 use App\Services\SchoolMailFactory;
 use App\Services\TenantPlanAccess;
 use App\Support\AcademicTokenIndex;
+use App\Support\NeonPostgresConnector;
 use App\Support\RequestPerformance;
 use App\Support\Storage\ClamAvScanner;
 use App\Support\Storage\FileScanner;
@@ -35,6 +36,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        if ($this->app->environment('compartido')) {
+            $this->app->bind('db.connector.pgsql', NeonPostgresConnector::class);
+        }
         $this->app->scoped(AcademicTokenIndex::class);
         $this->app->scoped(RequestPerformance::class);
         $this->app->scoped(TenantPlanAccess::class);
@@ -69,13 +73,18 @@ class AppServiceProvider extends ServiceProvider
             }
         });
         ResetPassword::createUrlUsing(function (User $user, string $token): string {
-            $base = rtrim(config('frontend.url'), '/');
+            $base = config('frontend.platform_url');
             if (tenancy()->initialized) {
                 $base = app(EnrollmentIntake::class)->baseUrl();
             }
 
             return $base.'/auth/reset-password?'.http_build_query(['token' => $token, 'email' => $user->email]);
         });
+        RateLimiter::for('campus-school', fn (Request $request) => Limit::perMinute(12)->by('school:'.$request->ip()));
+        RateLimiter::for('campus-demo', fn (Request $request) => [
+            Limit::perHour(5)->by('demo-ip:'.$request->ip()),
+            Limit::perHour(100)->by('demo-platform'),
+        ]);
         RateLimiter::for('account-security', function (Request $request) {
             return Limit::perMinute(5)->by($request->getHost().'|'.$request->ip());
         });

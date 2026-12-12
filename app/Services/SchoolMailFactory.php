@@ -9,6 +9,6 @@ class SchoolMailFactory implements Factory
 {
     public function mailer($name = null)
     {
-        return app(SchoolMail::class)->mailer();
+        return tenancy()->initialized ? app(SchoolMail::class)->mailer() : app(PlatformOutgoingMail::class)->mailer();
     }
 }
