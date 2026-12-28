@@ -148,7 +148,7 @@ final class StorageService
                 for ($n = 2; $disk->exists($directory.'/'.$name); $n++) $name = $stem.'-'.$n.'.'.$extension;
                 $target = $directory.'/'.$name;
                 if (! $disk->copy($old, $target)
-                    || hash_file('sha256', $disk->path($target)) !== $existing->checksum) {
+                    || DiskFile::sha256($existing->disk, $target) !== $existing->checksum) {
                     $disk->delete($target);
                     throw new StorageException('No se pudo organizar el archivo existente.');
                 }

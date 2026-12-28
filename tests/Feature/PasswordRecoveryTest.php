@@ -32,7 +32,7 @@ class PasswordRecoveryTest extends TestCase
 
     private function requestCode(User $user): array
     {
-        $response = $this->postJson('/api/forgot-password/otp', ['email' => $user->email])->assertOk()
+        $response = $this->postJson(self::platformUrl('/api/forgot-password/otp'), ['email' => $user->email])->assertOk()
             ->assertJsonMissingPath('code')->assertJsonMissingPath('token')->assertJsonMissingPath('user')
             ->assertJsonMissingPath('id')->assertJsonPath('expires_in', 600)->assertJsonPath('resend_after', 60);
         $notification = Notification::sent($user, PasswordResetCode::class)->last();
@@ -48,13 +48,13 @@ class PasswordRecoveryTest extends TestCase
         $data = $this->requestCode($user);
         $cacheValues = \Illuminate\Support\Facades\DB::table('cache')->pluck('value')->implode(' ');
         $this->assertStringNotContainsString($data['code'], $cacheValues);
-        $this->postJson('/api/reset-password/otp', [...$data, 'password' => 'short', 'password_confirmation' => 'short'])
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), [...$data, 'password' => 'short', 'password_confirmation' => 'short'])
             ->assertUnprocessable()->assertJsonValidationErrors('password');
-        $this->postJson('/api/reset-password/otp', $data)->assertOk()->assertJsonMissingPath('token');
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertOk()->assertJsonMissingPath('token');
         $this->assertTrue(Hash::check($data['password'], $user->fresh()->password));
         $this->assertSame(0, $user->tokens()->count());
         Notification::assertSentTo($user, \App\Notifications\PasswordWasReset::class);
-        $this->postJson('/api/reset-password/otp', $data)->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertUnprocessable()->assertJsonValidationErrors('code');
         $this->assertStringNotContainsString($data['code'], PlatformAuditLog::all()->toJson());
     }
 
@@ -63,22 +63,22 @@ class PasswordRecoveryTest extends TestCase
         $data = $this->requestCode($this->user());
         $wrong = $data['code'] === '000000' ? '111111' : '000000';
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $this->postJson('/api/reset-password/otp', [...$data, 'code' => $wrong])->assertUnprocessable();
+            $this->postJson(self::platformUrl('/api/reset-password/otp'), [...$data, 'code' => $wrong])->assertUnprocessable();
             if ($attempt === 3) $this->travel(61)->seconds(); // Cross the IP limiter's minute without resetting attempts.
         }
-        $this->postJson('/api/reset-password/otp', $data)->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertUnprocessable();
     }
 
     public function test_expired_codes_are_rejected_and_resending_invalidates_previous_challenge(): void
     {
         $user = $this->user();
         $data = $this->requestCode($user);
-        $this->postJson('/api/forgot-password/otp', ['email' => $user->email])->assertStatus(429)->assertHeader('Retry-After');
+        $this->postJson(self::platformUrl('/api/forgot-password/otp'), ['email' => $user->email])->assertStatus(429)->assertHeader('Retry-After');
         $this->travel(61)->seconds();
         $new = $this->requestCode($user);
-        $this->postJson('/api/reset-password/otp', $data)->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertUnprocessable();
         $this->travel(601)->seconds();
-        $this->postJson('/api/reset-password/otp', $new)->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $new)->assertUnprocessable();
         $this->assertTrue(Hash::check('OldPassword!123', $user->fresh()->password));
     }
 
@@ -90,10 +90,10 @@ class PasswordRecoveryTest extends TestCase
         $shadow = $this->user(User::PLATFORM_SUPERADMIN_EMAIL);
         foreach (['unknown@test.test', $disabled->email, $shadow->email] as $email) {
             $this->travel(61)->seconds();
-            $response = $this->postJson('/api/forgot-password/otp', ['email' => $email])->assertOk()
+            $response = $this->postJson(self::platformUrl('/api/forgot-password/otp'), ['email' => $email])->assertOk()
                 ->assertJsonStructure(['message', 'challenge', 'expires_in', 'resend_after']);
             $this->assertSame(24, strlen($response->json('challenge')));
-            $this->postJson('/api/reset-password/otp', [...$known, 'email' => $email, 'challenge' => $response->json('challenge')])
+            $this->postJson(self::platformUrl('/api/reset-password/otp'), [...$known, 'email' => $email, 'challenge' => $response->json('challenge')])
                 ->assertUnprocessable();
         }
         Notification::assertCount(1);
@@ -104,38 +104,38 @@ class PasswordRecoveryTest extends TestCase
         $user = $this->user();
         $data = $this->requestCode($user);
         $other = $this->user('other@test.test');
-        $this->postJson('/api/reset-password/otp', [...$data, 'email' => $other->email])->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), [...$data, 'email' => $other->email])->assertUnprocessable();
         $user->update(['password' => 'ChangedElsewhere!123']);
-        $this->postJson('/api/reset-password/otp', $data)->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertUnprocessable();
     }
 
     public function test_using_otp_invalidates_link_and_using_link_invalidates_otp(): void
     {
         $user = $this->user();
-        $this->postJson('/api/forgot-password', ['email' => $user->email])->assertOk();
+        $this->postJson(self::platformUrl('/api/forgot-password'), ['email' => $user->email])->assertOk();
         $link = Notification::sent($user, ResetPassword::class)->last()->token;
-        $this->postJson('/api/forgot-password/otp', ['email' => $user->email])->assertStatus(429);
+        $this->postJson(self::platformUrl('/api/forgot-password/otp'), ['email' => $user->email])->assertStatus(429);
         $this->travel(61)->seconds();
         $data = $this->requestCode($user);
-        $this->postJson('/api/reset-password/otp', $data)->assertOk();
-        $this->postJson('/api/reset-password', [...$data, 'token' => $link])->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertOk();
+        $this->postJson(self::platformUrl('/api/reset-password'), [...$data, 'token' => $link])->assertUnprocessable();
         $this->travel(61)->seconds();
         $data = $this->requestCode($user);
         $this->travel(61)->seconds();
-        $this->postJson('/api/forgot-password', ['email' => $user->email])->assertOk();
+        $this->postJson(self::platformUrl('/api/forgot-password'), ['email' => $user->email])->assertOk();
         $link = Notification::sent($user, ResetPassword::class)->last()->token;
-        $this->postJson('/api/reset-password', [...$data, 'token' => $link])->assertOk();
-        $this->postJson('/api/reset-password/otp', $data)->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password'), [...$data, 'token' => $link])->assertOk();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertUnprocessable();
     }
 
     public function test_mail_failure_does_not_disclose_account_or_provider_details(): void
     {
         $user = $this->user();
         Notification::shouldReceive('send')->once()->andThrow(new \RuntimeException('provider credentials must not appear'));
-        $response = $this->postJson('/api/forgot-password/otp', ['email' => $user->email])->assertOk()
+        $response = $this->postJson(self::platformUrl('/api/forgot-password/otp'), ['email' => $user->email])->assertOk()
             ->assertJsonMissingPath('code');
         $this->assertStringNotContainsString('credentials', $response->getContent());
-        $this->postJson('/api/reset-password/otp', ['email' => $user->email, 'code' => '123456',
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), ['email' => $user->email, 'code' => '123456',
             'challenge' => $response->json('challenge'), 'password' => 'NewPassword!123', 'password_confirmation' => 'NewPassword!123'])
             ->assertUnprocessable();
     }
@@ -143,10 +143,10 @@ class PasswordRecoveryTest extends TestCase
     public function test_recovery_link_expires_after_thirty_minutes(): void
     {
         $user = $this->user();
-        $this->postJson('/api/forgot-password', ['email' => $user->email])->assertOk();
+        $this->postJson(self::platformUrl('/api/forgot-password'), ['email' => $user->email])->assertOk();
         $token = Notification::sent($user, ResetPassword::class)->last()->token;
         $this->travel(1801)->seconds();
-        $this->postJson('/api/reset-password', ['email' => $user->email, 'token' => $token,
+        $this->postJson(self::platformUrl('/api/reset-password'), ['email' => $user->email, 'token' => $token,
             'password' => 'NewPassword!123', 'password_confirmation' => 'NewPassword!123'])->assertUnprocessable();
     }
 
@@ -157,8 +157,8 @@ class PasswordRecoveryTest extends TestCase
             $this->requestCode($user);
             $this->travel(61)->seconds();
         }
-        $this->postJson('/api/forgot-password/otp', ['email' => $user->email])->assertStatus(429);
-        $this->postJson('/api/forgot-password', ['email' => $user->email])->assertStatus(429);
+        $this->postJson(self::platformUrl('/api/forgot-password/otp'), ['email' => $user->email])->assertStatus(429);
+        $this->postJson(self::platformUrl('/api/forgot-password'), ['email' => $user->email])->assertStatus(429);
     }
 
     public function test_platform_reset_closes_existing_school_support_sessions(): void
@@ -169,7 +169,7 @@ class PasswordRecoveryTest extends TestCase
         $session = \App\Models\Impersonation::create(['superadmin_id' => $user->id, 'superadmin_email' => $user->email,
             'tenant_id' => $school->id, 'token_id' => 1, 'started_at' => now(), 'expires_at' => now()->addHour()]);
         $data = $this->requestCode($user);
-        $this->postJson('/api/reset-password/otp', $data)->assertOk();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertOk();
         $this->assertNotNull($session->fresh()->ended_at);
     }
 
@@ -180,12 +180,12 @@ class PasswordRecoveryTest extends TestCase
             \App\Support\Auth\BrowserAuthCookies::PLATFORM => 'stale-session',
             \App\Support\Auth\BrowserAuthCookies::CSRF => 'stale-csrf',
         ])->withHeader('Origin', 'http://untrusted.test');
-        $this->postJson('/api/forgot-password/otp', ['email' => $user->email])->assertForbidden();
-        $this->withHeader('Origin', 'http://localhost');
+        $this->postJson(self::platformUrl('/api/forgot-password/otp'), ['email' => $user->email])->assertForbidden();
+        $this->withHeader('Origin', self::platformUrl());
         $data = $this->requestCode($user);
         $this->withHeader('Origin', 'http://untrusted.test');
-        $this->postJson('/api/reset-password/otp', $data)->assertForbidden();
-        $this->withHeader('Origin', 'http://localhost');
-        $this->postJson('/api/reset-password/otp', $data)->assertOk()->assertJsonMissingPath('token');
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertForbidden();
+        $this->withHeader('Origin', self::platformUrl());
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertOk()->assertJsonMissingPath('token');
     }
 }

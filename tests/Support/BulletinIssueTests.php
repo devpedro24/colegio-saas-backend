@@ -45,14 +45,14 @@ trait BulletinIssueTests
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $ownToken = OpaqueUrlToken::for('matricula', $enrollment->id);
         $otherToken = OpaqueUrlToken::for('matricula', $other->id);
-        $catalog = 'http://localhost/api/evaluacion/catalogo?opaque=1&vista=boletines&ano_lectivo_token='.$yearToken;
+        $catalog = self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=boletines&ano_lectivo_token=').$yearToken;
         $this->getJson($catalog)->assertOk()->assertJsonPath('data.can_view_reports', true)
             ->assertJsonCount(1, 'data.matriculas')->assertJsonPath('data.matriculas.0.url_token', $ownToken)
             ->assertJsonPath('data.estados_disponibles.0', 'activa');
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.$ownToken.'?opaque=1')->assertOk();
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.$otherToken.'?opaque=1')->assertForbidden();
-        $this->getJson('http://localhost/api/boletines/emisiones/'.$otherToken.'?opaque=1')->assertForbidden();
-        $this->postJson('http://localhost/api/boletines/emisiones/'.$ownToken.'/preparar?opaque=1',
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').$ownToken.'?opaque=1')->assertOk();
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').$otherToken.'?opaque=1')->assertForbidden();
+        $this->getJson(self::platformUrl('/api/boletines/emisiones/').$otherToken.'?opaque=1')->assertForbidden();
+        $this->postJson(self::platformUrl('/api/boletines/emisiones/').$ownToken.'/preparar?opaque=1',
             ['contexto' => 'final'])->assertForbidden();
 
         $secondAssignment = AsignacionDocente::create(['ano_lectivo_id' => $this->year->id,
@@ -60,13 +60,13 @@ trait BulletinIssueTests
             'docente_id' => $this->teacher->id]);
         $this->getJson($catalog)->assertOk()->assertJsonCount(2, 'data.matriculas')
             ->assertJsonCount(2, 'data.grupos')->assertJsonCount(2, 'data.estados_disponibles');
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.$otherToken.'?opaque=1')->assertOk();
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').$otherToken.'?opaque=1')->assertOk();
         $secondAssignment->delete();
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.$otherToken.'?opaque=1')->assertForbidden();
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').$otherToken.'?opaque=1')->assertForbidden();
         Role::findByName('docente', 'web')
             ->revokePermissionTo('boletines.grupo.ver');
         app(PermissionRegistrar::class)->forgetCachedPermissions();
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.$ownToken.'?opaque=1')->assertForbidden();
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').$ownToken.'?opaque=1')->assertForbidden();
     }
 
     public function test_group_director_reads_own_group_bulletin_without_a_subject_assignment(): void
@@ -86,17 +86,17 @@ trait BulletinIssueTests
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->teacher->createToken('director-report')->plainTextToken);
         $token = OpaqueUrlToken::for('matricula', $enrollment->id);
-        $catalog = 'http://localhost/api/evaluacion/catalogo?opaque=1&vista=boletines&ano_lectivo_token='.
+        $catalog = self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=boletines&ano_lectivo_token=').
             OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $this->getJson($catalog)->assertOk()->assertJsonCount(2, 'data.matriculas')
             ->assertJsonCount(2, 'data.grupos');
-        $this->getJson('http://localhost/api/catalogos-academicos?opaque=1&tipo=grupos&ano_lectivo_token='.
+        $this->getJson(self::platformUrl('/api/catalogos-academicos?opaque=1&tipo=grupos&ano_lectivo_token=').
             OpaqueUrlToken::for('ano-lectivo', $this->year->id).'&search=Dirigido')
             ->assertOk()->assertJsonPath('data.0.url_token', OpaqueUrlToken::for('grupo', $directedGroup->id));
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.$token.'?opaque=1')->assertOk();
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').$token.'?opaque=1')->assertOk();
 
         DB::table('directores_grupo')->where('grupo_id', $directedGroup->id)->update(['docente_id' => null]);
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.$token.'?opaque=1')->assertForbidden();
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').$token.'?opaque=1')->assertForbidden();
         $this->getJson($catalog)->assertOk()->assertJsonCount(1, 'data.matriculas');
     }
 
@@ -109,13 +109,13 @@ trait BulletinIssueTests
         $this->configureIndicators('grado');
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('bulletin-issues')->plainTextToken);
-        $this->postJson('http://localhost/api/indicadores?opaque=1', [
+        $this->postJson(self::platformUrl('/api/indicadores?opaque=1'), [
             'ano_token' => OpaqueUrlToken::for('ano-lectivo', $this->year->id),
             'grado_token' => OpaqueUrlToken::for('grado', $this->group->grado_id),
             'materia_token' => OpaqueUrlToken::for('materia', $this->subject->id),
             'texto' => 'Describe las ideas principales del período.', 'orden' => 1,
         ])->assertCreated();
-        $url = 'http://localhost/api/boletines/emisiones/'.OpaqueUrlToken::for('matricula', $enrollment->id).'/preparar?opaque=1';
+        $url = self::platformUrl('/api/boletines/emisiones/').OpaqueUrlToken::for('matricula', $enrollment->id).'/preparar?opaque=1';
         $selection = ['contexto' => 'periodo', 'periodo_token' => OpaqueUrlToken::for('periodo', $period->id)];
         $this->postJson($url, $selection)->assertUnprocessable();
         $period->update(['estado' => 'cerrado']);
@@ -124,7 +124,7 @@ trait BulletinIssueTests
         $this->rector->givePermissionTo(Permission::findOrCreate('boletines.observaciones.gestionar', 'web'));
         $this->rector->givePermissionTo(Permission::findOrCreate('boletines.observaciones.aprobar', 'web'));
         app('auth')->forgetGuards();
-        $observation = 'http://localhost/api/boletines/observaciones/'.OpaqueUrlToken::for('matricula', $enrollment->id);
+        $observation = self::platformUrl('/api/boletines/observaciones/').OpaqueUrlToken::for('matricula', $enrollment->id);
         $this->putJson($observation.'?opaque=1', [...$selection, 'contenido' => 'Buen progreso durante el período.', 'version' => 0])
             ->assertOk();
         $period->update(['estado' => 'cerrado']);
@@ -156,9 +156,9 @@ trait BulletinIssueTests
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->teacher->createToken('teacher-emission')->plainTextToken);
         $token = OpaqueUrlToken::for('matricula', $enrollment->id);
         $selection = ['contexto' => 'periodo', 'periodo_token' => OpaqueUrlToken::for('periodo', $period->id)];
-        $this->putJson('http://localhost/api/boletines/observaciones/'.$token.'?opaque=1',
+        $this->putJson(self::platformUrl('/api/boletines/observaciones/').$token.'?opaque=1',
             [...$selection, 'contenido' => 'Avanza en su aprendizaje.', 'version' => 0])->assertOk();
-        $base = 'http://localhost/api/boletines/emisiones/';
+        $base = self::platformUrl('/api/boletines/emisiones/');
         $issue = $this->postJson($base.$token.'/emitir?opaque=1', $selection)->assertOk()->assertJsonPath('data.pdf_disponible', true)->json('data.token');
         $this->postJson($base.$token.'/emitir?opaque=1', $selection)->assertOk()->assertJsonPath('data.token', $issue);
         $this->getJson($base.'documentos/'.$issue.'/pdf?opaque=1')->assertOk();
@@ -218,7 +218,7 @@ trait BulletinIssueTests
         $period->update(['estado' => 'cerrado']);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('bulletin-issues')->plainTextToken);
-        $base = 'http://localhost/api/boletines/emisiones/';
+        $base = self::platformUrl('/api/boletines/emisiones/');
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
         $selection = ['contexto' => 'periodo', 'periodo_token' => OpaqueUrlToken::for('periodo', $period->id)];
         $prepared = $this->postJson($base.$enrollmentToken.'/preparar?opaque=1', $selection)
@@ -273,7 +273,7 @@ trait BulletinIssueTests
         $period->update(['estado' => 'cerrado']);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('bulletin-stale')->plainTextToken);
-        $base = 'http://localhost/api/boletines/emisiones/';
+        $base = self::platformUrl('/api/boletines/emisiones/');
         $path = $base.OpaqueUrlToken::for('matricula', $enrollment->id).'/preparar?opaque=1';
         $selection = ['contexto' => 'periodo', 'periodo_token' => OpaqueUrlToken::for('periodo', $period->id)];
         $first = $this->postJson($path, $selection)->assertOk()->json('data');
@@ -309,7 +309,7 @@ trait BulletinIssueTests
         $this->year->update(['estado' => 'cerrado']);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('bulletin-final')->plainTextToken);
-        $url = 'http://localhost/api/boletines/emisiones/'.OpaqueUrlToken::for('matricula', $enrollment->id).'/preparar?opaque=1';
+        $url = self::platformUrl('/api/boletines/emisiones/').OpaqueUrlToken::for('matricula', $enrollment->id).'/preparar?opaque=1';
         $first = $this->postJson($url, ['contexto' => 'final'])->assertOk()
             ->assertJsonPath('data.contexto', 'final')->json('data');
         $this->assertSame(1, $first['revision']);

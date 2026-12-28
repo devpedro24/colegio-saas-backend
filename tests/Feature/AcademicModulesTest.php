@@ -136,7 +136,7 @@ class AcademicModulesTest extends TestCase
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.estructura.gestionar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('group-director')->plainTextToken);
-        $base = 'http://localhost/api/estructura/grupos/'.OpaqueUrlToken::for('grupo', $this->group->id).'/director?opaque=1';
+        $base = self::platformUrl('/api/estructura/grupos/').OpaqueUrlToken::for('grupo', $this->group->id).'/director?opaque=1';
         $teacherToken = OpaqueUrlToken::for('usuario', $this->teacher->id);
         $this->getJson($base)->assertOk()->assertJsonPath('data.version', 0);
         $this->putJson($base, ['docente_token' => OpaqueUrlToken::for('usuario', $this->rector->id),
@@ -150,7 +150,7 @@ class AcademicModulesTest extends TestCase
         $this->withToken($this->teacher->createToken('director-reader')->plainTextToken);
         app('auth')->forgetGuards();
         $this->getJson($base)->assertForbidden();
-        $this->getJson('http://localhost/api/director-grupo/mis-grupos?opaque=1')
+        $this->getJson(self::platformUrl('/api/director-grupo/mis-grupos?opaque=1'))
             ->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.grupo_token', OpaqueUrlToken::for('grupo', $this->group->id));
         $this->withToken($this->rector->createToken('group-director-change')->plainTextToken);
@@ -163,7 +163,7 @@ class AcademicModulesTest extends TestCase
 
         $this->withToken($this->teacher->createToken('director-reader-after-removal')->plainTextToken);
         app('auth')->forgetGuards();
-        $this->getJson('http://localhost/api/director-grupo/mis-grupos?opaque=1')
+        $this->getJson(self::platformUrl('/api/director-grupo/mis-grupos?opaque=1'))
             ->assertOk()->assertJsonCount(0, 'data');
     }
 
@@ -200,8 +200,8 @@ class AcademicModulesTest extends TestCase
         $this->assertSame(0, app(AulaProvisioningService::class)->syncYear($this->year->id));
 
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $this->postJson('http://localhost/api/aula?opaque=1', [])->assertNotFound();
-        $this->getJson('http://localhost/api/aula/catalogo?opaque=1&grupo_token='.OpaqueUrlToken::for('grupo', $group->id))
+        $this->postJson(self::platformUrl('/api/aula?opaque=1'), [])->assertNotFound();
+        $this->getJson(self::platformUrl('/api/aula/catalogo?opaque=1&grupo_token=').OpaqueUrlToken::for('grupo', $group->id))
             ->assertOk()->assertJsonCount(2, 'data.aulas');
     }
 
@@ -237,7 +237,7 @@ class AcademicModulesTest extends TestCase
             'titulo' => 'Evaluación oral', 'contenido' => ['bloques' => []], 'estado' => 'publicado',
             'visible_estudiantes' => true, 'calificable' => true, 'version' => 1]);
         $resourceToken = OpaqueUrlToken::for('aula-recurso', $resource->id);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
         $questions = $this->putJson("{$api}/recursos/{$resourceToken}/preguntas?opaque=1", [
             'version' => 1, 'preguntas' => [
@@ -305,10 +305,10 @@ class AcademicModulesTest extends TestCase
         $aulaToken = OpaqueUrlToken::for('aula', $aula->id);
         $sectionToken = OpaqueUrlToken::for('aula-seccion', $section->id);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $this->getJson("http://localhost/api/aula/{$aulaToken}?opaque=1")->assertOk();
+        $this->getJson(self::platformUrl("/api/aula/{$aulaToken}?opaque=1"))->assertOk();
         Role::findByName('rector', 'web')->revokePermissionTo('aula.contenido.eliminar');
-        $this->deleteJson("http://localhost/api/aula/secciones/{$sectionToken}?opaque=1")->assertForbidden();
-        $this->putJson("http://localhost/api/aula/secciones/{$sectionToken}?opaque=1", ['titulo' => 'Unidad nueva'])
+        $this->deleteJson(self::platformUrl("/api/aula/secciones/{$sectionToken}?opaque=1"))->assertForbidden();
+        $this->putJson(self::platformUrl("/api/aula/secciones/{$sectionToken}?opaque=1"), ['titulo' => 'Unidad nueva'])
             ->assertOk();
         $this->assertDatabaseHas('aula_secciones', ['id' => $section->id, 'titulo' => 'Unidad nueva', 'deleted_at' => null]);
     }
@@ -357,7 +357,7 @@ class AcademicModulesTest extends TestCase
             'periodo_id' => $period->id, 'nombre' => 'Tareas', 'modo' => 'WEIGHTED_AVERAGE']);
         ComponenteEvaluacion::create(['asignacion_id' => $this->assignment->id,
             'periodo_id' => $period->id, 'nombre' => 'Parciales', 'modo' => 'SIMPLE_AVERAGE']);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
         $this->getJson("{$api}/secciones/{$sectionToken}/planilla?opaque=1")
             ->assertOk()->assertJsonPath('data.estado_periodo', 'planificado')
@@ -381,7 +381,7 @@ class AcademicModulesTest extends TestCase
         $this->assertNull($resource->actividad_id);
         $this->getJson("{$api}/recursos/{$resourceToken}?opaque=1")
             ->assertOk()->assertJsonPath('data.estado_vinculo_planilla', 'pendiente_apertura');
-        $this->postJson('http://localhost/api/periodos/'.OpaqueUrlToken::for('periodo', $period->id).'/abrir?opaque=1')
+        $this->postJson(self::platformUrl('/api/periodos/').OpaqueUrlToken::for('periodo', $period->id).'/abrir?opaque=1')
             ->assertOk();
         $this->assertNotNull($resource->fresh()->actividad_id);
         $this->getJson("{$api}/recursos/{$resourceToken}?opaque=1")
@@ -418,7 +418,7 @@ class AcademicModulesTest extends TestCase
             'contenido' => ['bloques' => []], 'estado' => 'publicado', 'visible_estudiantes' => true]);
         $token = OpaqueUrlToken::for('aula-recurso', $resource->id);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($student->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->postJson("{$api}/recursos/{$token}/entregas?opaque=1", ['texto' => ''])->assertUnprocessable();
         $draftToken = $this->postJson("{$api}/recursos/{$token}/entregas/borrador?opaque=1")
             ->assertCreated()->json('data.token');
@@ -463,7 +463,7 @@ class AcademicModulesTest extends TestCase
             'periodo_id' => $period->id, 'titulo' => 'Evaluaciones']);
         $sectionToken = OpaqueUrlToken::for('aula-seccion', $section->id);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $payload = ['tipo' => 'cuestionario', 'titulo' => 'Prueba', 'contenido' => ['bloques' => []],
             'calificable' => true, 'llevar_planilla' => false];
         $this->postJson("{$api}/secciones/{$sectionToken}/recursos?opaque=1", [...$payload,
@@ -520,7 +520,7 @@ class AcademicModulesTest extends TestCase
             'tipo' => 'unica', 'enunciado' => '¿Dos más dos?', 'opciones' => ['3', '4'],
             'respuesta_correcta' => ['valor' => '4'], 'puntos' => '1', 'orden' => 1]);
         $token = OpaqueUrlToken::for('aula-recurso', $resource->id);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->withHeader('X-Tenant', $this->school->id)->withToken($student->createToken('web')->plainTextToken);
         $attemptToken = $this->postJson("{$api}/recursos/{$token}/intentos?opaque=1")
             ->assertOk()->json('data.token');
@@ -570,7 +570,7 @@ class AcademicModulesTest extends TestCase
             'tipo' => 'unica', 'enunciado' => '¿Uno?', 'opciones' => ['1', '2'],
             'respuesta_correcta' => ['valor' => '1'], 'puntos' => '1']);
         $token = OpaqueUrlToken::for('aula-recurso', $resource->id);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->withHeader('X-Tenant', $this->school->id)->withToken($student->createToken('web')->plainTextToken);
         $first = $this->postJson("{$api}/recursos/{$token}/intentos?opaque=1")
             ->assertOk()->assertJsonPath('data.duracion_minima_minutos', 1)->json('data.token');
@@ -695,7 +695,7 @@ class AcademicModulesTest extends TestCase
     public function test_aula_is_plan_gated_and_student_only_sees_published_materials_of_own_group(): void
     {
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
         $this->getJson("{$api}/catalogo?opaque=1")->assertForbidden();
 
@@ -780,7 +780,7 @@ class AcademicModulesTest extends TestCase
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.configurar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $url = 'http://localhost/api/config/zona-horaria?opaque=1';
+        $url = self::platformUrl('/api/config/zona-horaria?opaque=1');
         $zones = $this->getJson($url)->assertOk()->assertJsonPath('data.zona_horaria', 'America/Bogota')
             ->json('data.zonas');
         $this->assertGreaterThan(300, count($zones));
@@ -810,7 +810,7 @@ class AcademicModulesTest extends TestCase
         $period = Periodo::create(['ano_lectivo_id' => $this->year->id, 'nombre' => 'Actual', 'orden' => 1,
             'fecha_inicio' => '2026-09-01', 'fecha_fin' => '2026-12-01', 'estado' => 'abierto']);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         app(AulaProvisioningService::class)->syncGroup($this->group);
         $aulaToken = OpaqueUrlToken::for('aula', Aula::where('grupo_id', $this->group->id)->firstOrFail()->id);
         $sectionToken = $this->postJson("{$api}/{$aulaToken}/secciones?opaque=1", [
@@ -906,7 +906,7 @@ class AcademicModulesTest extends TestCase
         AsignacionDocente::create(['ano_lectivo_id' => $this->year->id, 'grupo_id' => $other->id,
             'materia_id' => $this->subject->id, 'docente_id' => $this->teacher->id]);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->teacher->createToken('web')->plainTextToken);
-        $url = 'http://localhost/api/aula/catalogo?opaque=1';
+        $url = self::platformUrl('/api/aula/catalogo?opaque=1');
         $this->getJson($url)->assertOk()->assertJsonPath('data.requiere_grupo', true)
             ->assertJsonCount(2, 'data.grupos')->assertJsonCount(0, 'data.aulas');
         $this->getJson($url.'&grupo_token='.OpaqueUrlToken::for('grupo', $other->id))
@@ -926,7 +926,7 @@ class AcademicModulesTest extends TestCase
         $aula = Aula::create(['ano_lectivo_id' => $this->year->id, 'grupo_id' => $this->group->id,
             'materia_id' => $this->subject->id]);
         $token = OpaqueUrlToken::for('aula', $aula->id);
-        $api = "http://localhost/api/aula/{$token}/portada?opaque=1";
+        $api = self::platformUrl("/api/aula/{$token}/portada?opaque=1");
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
         $this->post($api, ['archivo' => UploadedFile::fake()->image('portada.png', 40, 40)])
@@ -953,17 +953,17 @@ class AcademicModulesTest extends TestCase
         $resourceToken = OpaqueUrlToken::for('aula-recurso', $resource->id);
         $this->withToken($this->rector->createToken('web')->plainTextToken);
         $this->app['auth']->forgetGuards();
-        $fileToken = $this->post("http://localhost/api/aula/recursos/{$resourceToken}/adjuntos?opaque=1",
+        $fileToken = $this->post(self::platformUrl("/api/aula/recursos/{$resourceToken}/adjuntos?opaque=1"),
             ['archivo' => UploadedFile::fake()->image('lamina.png', 30, 30)])
             ->assertCreated()->assertJsonPath('data.es_imagen', true)->json('data.token');
-        $pdfToken = $this->post("http://localhost/api/aula/recursos/{$resourceToken}/adjuntos?opaque=1",
+        $pdfToken = $this->post(self::platformUrl("/api/aula/recursos/{$resourceToken}/adjuntos?opaque=1"),
             ['archivo' => UploadedFile::fake()->createWithContent('guia.pdf', '%PDF-1.4 Material de apoyo')])
             ->assertCreated()->assertJsonPath('data.mime', 'application/pdf')->json('data.token');
         $this->withToken($student->createToken('web')->plainTextToken);
         $this->app['auth']->forgetGuards();
-        $imageUrl = "http://localhost/api/aula/adjuntos/{$fileToken}/imagen?opaque=1";
+        $imageUrl = self::platformUrl("/api/aula/adjuntos/{$fileToken}/imagen?opaque=1");
         $this->get($imageUrl)->assertOk()->assertHeader('Content-Type', 'image/png');
-        $mediaUrl = "http://localhost/api/aula/adjuntos/{$pdfToken}/medio?opaque=1";
+        $mediaUrl = self::platformUrl("/api/aula/adjuntos/{$pdfToken}/medio?opaque=1");
         $this->get($mediaUrl)->assertOk()->assertHeader('Content-Type', 'application/pdf');
         $resource->update(['visible_estudiantes' => false]);
         $this->get($imageUrl)->assertNotFound();
@@ -1005,7 +1005,7 @@ class AcademicModulesTest extends TestCase
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
         config()->set('storage.aula_office_url', '');
         config()->set('storage.aula_office_jwt_secret', '');
-        $this->post('http://localhost/api/aula/recursos/'.OpaqueUrlToken::for('aula-recurso', $resource->id).'/adjuntos?opaque=1',
+        $this->post(self::platformUrl('/api/aula/recursos/').OpaqueUrlToken::for('aula-recurso', $resource->id).'/adjuntos?opaque=1',
             ['archivo' => UploadedFile::fake()->create('Nueva Guia.docx', 1,
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')])
             ->assertCreated()->assertJsonPath('data.nombre', 'Nueva Guia.docx');
@@ -1020,8 +1020,8 @@ class AcademicModulesTest extends TestCase
         $this->assertStringContainsString('/Material/Documento/', $uploaded->path);
         $token = OpaqueUrlToken::for('aula-adjunto', $attachment->id);
         $copyToken = OpaqueUrlToken::for('aula-adjunto', $copy->id);
-        $url = "http://localhost/api/aula/adjuntos/{$token}?opaque=1";
-        $preview = "http://localhost/api/aula/adjuntos/{$token}/vista-oficina?opaque=1";
+        $url = self::platformUrl("/api/aula/adjuntos/{$token}?opaque=1");
+        $preview = self::platformUrl("/api/aula/adjuntos/{$token}/vista-oficina?opaque=1");
         $student = User::create(['name' => 'Estudiante documentos', 'email' => 'documentos@test.test',
             'password' => 'Password12345', 'role' => 'estudiante', 'status' => 'active']);
         $student->givePermissionTo(Permission::findOrCreate('aula.ver_propias', 'web'));
@@ -1036,7 +1036,7 @@ class AcademicModulesTest extends TestCase
             'El visor Office autoalojado no está disponible. El archivo original sigue guardado y puedes descargarlo.');
         config()->set('storage.aula_office_url', 'https://office.example.test');
         config()->set('storage.aula_office_jwt_secret', str_repeat('s', 48));
-        config()->set('storage.aula_office_backend_url', 'http://localhost');
+        config()->set('storage.aula_office_backend_url', self::publicUrl());
         $viewer = $this->getJson($preview)->assertOk()
             ->assertJsonPath('data.script_url', 'https://office.example.test/web-apps/apps/api/documents/api.js')
             ->assertJsonPath('data.config.document.fileType', 'docx')
@@ -1046,9 +1046,9 @@ class AcademicModulesTest extends TestCase
         $this->assertStringNotContainsString('.pdf', $viewer['config']['document']['url']);
         $this->get($viewer['config']['document']['url'])->assertOk()
             ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-        $this->get(str_replace('http://localhost', 'http://127.0.0.1', $viewer['config']['document']['url']))
+        $this->get(str_replace(self::publicUrl(), 'http://127.0.0.1', $viewer['config']['document']['url']))
             ->assertOk();
-        $this->assertSame('http://localhost/api/aula/office-callback', $viewer['config']['editorConfig']['callbackUrl']);
+        $this->assertSame(self::platformUrl('/api/aula/office-callback'), $viewer['config']['editorConfig']['callbackUrl']);
         $presentation = StoredFile::create(['tenant_id' => (string) $this->school->id, 'disk' => 'tenant',
             'path' => $this->school->id.'/aula/materiales/diapositivas.pptx',
             'mime' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -1068,7 +1068,7 @@ class AcademicModulesTest extends TestCase
         $sheetAttachment = AulaAdjunto::create(['recurso_id' => $resource->id,
             'archivo_token' => $sheet->public_token, 'nombre' => 'hoja.xlsx', 'autor_id' => $this->rector->id]);
         $sheetToken = OpaqueUrlToken::for('aula-adjunto', $sheetAttachment->id);
-        $sheetViewer = $this->getJson("http://localhost/api/aula/adjuntos/{$sheetToken}/vista-oficina?opaque=1")
+        $sheetViewer = $this->getJson(self::platformUrl("/api/aula/adjuntos/{$sheetToken}/vista-oficina?opaque=1"))
             ->assertOk()->assertJsonPath('data.config.document.fileType', 'xlsx')
             ->assertJsonPath('data.config.documentType', 'cell')
             ->assertJsonPath('data.config.document.title', 'hoja.xlsx')->json('data');
@@ -1083,7 +1083,7 @@ class AcademicModulesTest extends TestCase
         [$header, $payload, $signature] = explode('.', $viewer['config']['token']);
         $this->assertSame(rtrim(strtr(base64_encode(hash_hmac('sha256', $header.'.'.$payload,
             str_repeat('s', 48), true)), '+/', '-_'), '='), $signature);
-        $callback = 'http://localhost/api/aula/office-callback';
+        $callback = self::platformUrl('/api/aula/office-callback');
         $this->postJson($callback, ['status' => 1])->assertForbidden();
         $this->postJson($callback, ['status' => 1], ['Authorization' => 'Bearer '.$viewer['config']['token']])
             ->assertOk()->assertJsonPath('error', 0);
@@ -1099,14 +1099,14 @@ class AcademicModulesTest extends TestCase
             'matricula_id' => $enrollment->id, 'texto' => 'Adjunto corregible', 'estado' => 'entregada']);
         $ownFile = AulaAdjunto::create(['entrega_id' => $submission->id, 'archivo_token' => $stored->public_token,
             'nombre' => 'mi-entrega.docx', 'autor_id' => $student->id]);
-        $ownUrl = 'http://localhost/api/aula/adjuntos/'.OpaqueUrlToken::for('aula-adjunto', $ownFile->id).'?opaque=1';
+        $ownUrl = self::platformUrl('/api/aula/adjuntos/').OpaqueUrlToken::for('aula-adjunto', $ownFile->id).'?opaque=1';
         $this->deleteJson($ownUrl)->assertStatus(422);
         $task->update(['configuracion' => ['reenvios' => true]]);
         $this->deleteJson($ownUrl)->assertOk();
         $gradedFile = AulaAdjunto::create(['entrega_id' => $submission->id, 'archivo_token' => $stored->public_token,
             'nombre' => 'entrega-calificada.docx', 'autor_id' => $student->id]);
         $submission->update(['nota' => '4.0', 'estado' => 'calificada']);
-        $this->deleteJson('http://localhost/api/aula/adjuntos/'.OpaqueUrlToken::for('aula-adjunto', $gradedFile->id).'?opaque=1')
+        $this->deleteJson(self::platformUrl('/api/aula/adjuntos/').OpaqueUrlToken::for('aula-adjunto', $gradedFile->id).'?opaque=1')
             ->assertStatus(422);
         $resource->update(['visible_estudiantes' => false]);
         $this->getJson($preview)->assertNotFound();
@@ -1116,12 +1116,12 @@ class AcademicModulesTest extends TestCase
         $this->deleteJson($url)->assertOk()->assertJsonPath('data.eliminado', true);
         $this->assertDatabaseMissing('aula_adjuntos', ['id' => $attachment->id]);
         $this->get($url)->assertNotFound();
-        $this->get("http://localhost/api/aula/adjuntos/{$copyToken}?opaque=1")->assertOk();
+        $this->get(self::platformUrl("/api/aula/adjuntos/{$copyToken}?opaque=1"))->assertOk();
         Storage::disk('tenant')->assertExists($path);
         $period->update(['estado' => 'cerrado']);
         DB::table('aula_politicas')->insert(['id' => 1, 'permitir_edicion_periodos_cerrados' => false,
             'created_at' => now(), 'updated_at' => now()]);
-        $this->deleteJson("http://localhost/api/aula/adjuntos/{$copyToken}?opaque=1")->assertStatus(422);
+        $this->deleteJson(self::platformUrl("/api/aula/adjuntos/{$copyToken}?opaque=1"))->assertStatus(422);
     }
 
     public function test_aula_progress_is_per_student_and_reviewed_tasks_complete_only_after_review(): void
@@ -1154,15 +1154,15 @@ class AcademicModulesTest extends TestCase
         $readToken = OpaqueUrlToken::for('aula-recurso', $reading->id);
         $taskToken = OpaqueUrlToken::for('aula-recurso', $task->id);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($student->createToken('web')->plainTextToken);
-        $catalog = 'http://localhost/api/aula/catalogo?opaque=1';
+        $catalog = self::platformUrl('/api/aula/catalogo?opaque=1');
         $this->getJson($catalog)->assertOk()->assertJsonPath('data.aulas.0.progreso.total', 2)
             ->assertJsonPath('data.aulas.0.progreso.porcentaje', 0);
-        $this->getJson("http://localhost/api/aula/recursos/{$readToken}?opaque=1")
+        $this->getJson(self::platformUrl("/api/aula/recursos/{$readToken}?opaque=1"))
             ->assertJsonPath('data.progreso', 'sin_iniciar')
             ->assertJsonPath('data.completar_al', 'abrir');
-        $this->getJson("http://localhost/api/aula/recursos/{$taskToken}?opaque=1")
+        $this->getJson(self::platformUrl("/api/aula/recursos/{$taskToken}?opaque=1"))
             ->assertJsonPath('data.completar_al', 'revisar');
-        $open = "http://localhost/api/aula/recursos/{$readToken}/abrir?opaque=1";
+        $open = self::platformUrl("/api/aula/recursos/{$readToken}/abrir?opaque=1");
         $this->postJson($open)->assertOk()->assertJsonPath('data.progreso', 'completado')
             ->assertJsonPath('data.aula_token', $aulaToken)
             ->assertJsonPath('data.resumen.porcentaje', 50);
@@ -1180,12 +1180,12 @@ class AcademicModulesTest extends TestCase
         $this->getJson($catalog)->assertJsonPath('data.aulas.0.progreso.porcentaje', 0);
         $this->withToken($student->createToken('web')->plainTextToken);
         $this->app['auth']->forgetGuards();
-        $submissionToken = $this->postJson("http://localhost/api/aula/recursos/{$taskToken}/entregas?opaque=1",
+        $submissionToken = $this->postJson(self::platformUrl("/api/aula/recursos/{$taskToken}/entregas?opaque=1"),
             ['texto' => 'Mi trabajo'])->assertCreated()->json('data.token');
-        $this->getJson("http://localhost/api/aula/{$aulaToken}?opaque=1")
+        $this->getJson(self::platformUrl("/api/aula/{$aulaToken}?opaque=1"))
             ->assertJsonPath('data.secciones.0.recursos.1.progreso', 'pendiente');
         $this->getJson($catalog)->assertJsonPath('data.aulas.0.progreso.porcentaje', 50);
-        $reviewUrl = "http://localhost/api/aula/entregas/{$submissionToken}/revisar?opaque=1";
+        $reviewUrl = self::platformUrl("/api/aula/entregas/{$submissionToken}/revisar?opaque=1");
         $this->putJson($reviewUrl, ['version' => 1])->assertForbidden();
         $this->withToken($this->rector->createToken('web')->plainTextToken);
         $this->app['auth']->forgetGuards();
@@ -1193,7 +1193,7 @@ class AcademicModulesTest extends TestCase
         $this->withToken($student->createToken('web')->plainTextToken);
         $this->app['auth']->forgetGuards();
         $this->getJson($catalog)->assertJsonPath('data.aulas.0.progreso.porcentaje', 100);
-        $this->getJson("http://localhost/api/aula/{$aulaToken}?opaque=1")
+        $this->getJson(self::platformUrl("/api/aula/{$aulaToken}?opaque=1"))
             ->assertJsonPath('data.secciones.0.recursos.1.progreso', 'completado');
     }
 
@@ -1216,7 +1216,7 @@ class AcademicModulesTest extends TestCase
             'visible_estudiantes' => true, 'calificable' => true]);
         AulaEntrega::create(['recurso_id' => $resource->id, 'matricula_id' => $enrollment->id,
             'texto' => 'Trabajo previo', 'nota' => '4.2', 'estado' => 'calificada', 'version' => 1]);
-        $url = 'http://localhost/api/aula/'.OpaqueUrlToken::for('aula', $aula->id).'?opaque=1';
+        $url = self::platformUrl('/api/aula/').OpaqueUrlToken::for('aula', $aula->id).'?opaque=1';
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->teacher->createToken('web')->plainTextToken);
         $this->getJson($url)->assertOk();
@@ -1256,7 +1256,7 @@ class AcademicModulesTest extends TestCase
             'contenido' => ['bloques' => []], 'estado' => 'publicado', 'visible_estudiantes' => true,
             'calificable' => true, 'configuracion' => ['vigilado' => true, 'incidentes_permitidos' => 0, 'intentos' => 1, 'duracion_minutos' => 30]]);
         $token = OpaqueUrlToken::for('aula-recurso', $resource->id);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
         $this->putJson("{$api}/recursos/{$token}/preguntas?opaque=1", ['version' => $resource->fresh()->version, 'preguntas' => [[
             'tipo' => 'unica', 'enunciado' => '¿Dos más dos?', 'opciones' => ['3', '4'],
@@ -1302,7 +1302,7 @@ class AcademicModulesTest extends TestCase
             'enunciado' => 'Primera', 'opciones' => ['A', 'B'], 'respuesta_correcta' => ['valor' => 'A'], 'puntos' => '1', 'orden' => 1]);
         $second = AulaPregunta::create(['recurso_id' => $resource->id, 'tipo' => 'unica',
             'enunciado' => 'Segunda', 'opciones' => ['A', 'B'], 'respuesta_correcta' => ['valor' => 'B'], 'puntos' => '1', 'orden' => 2]);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $resourceToken = OpaqueUrlToken::for('aula-recurso', $resource->id);
         $firstToken = OpaqueUrlToken::for('aula-pregunta', $first->id);
         $secondToken = OpaqueUrlToken::for('aula-pregunta', $second->id);
@@ -1356,7 +1356,7 @@ class AcademicModulesTest extends TestCase
         ]));
         AulaPreguntaMedio::create(['pregunta_id' => $questions[0]->id,
             'opcion_indice' => 0, 'archivo_token' => str_repeat('a', 24), 'nombre' => 'Pista de A', 'mime' => 'image/png']);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $resourceToken = OpaqueUrlToken::for('aula-recurso', $resource->id);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($student->createToken('web')->plainTextToken);
         $first = $this->postJson("{$api}/recursos/{$resourceToken}/intentos?opaque=1", [])->assertOk()->json('data');
@@ -1499,7 +1499,7 @@ class AcademicModulesTest extends TestCase
         AulaAdjunto::create(['recurso_id' => $resource->id, 'archivo_token' => 'retained-pdf',
             'nombre' => 'Lectura.pdf', 'autor_id' => $this->rector->id]);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $sectionToken = OpaqueUrlToken::for('aula-seccion', $section->id);
         $resourceToken = OpaqueUrlToken::for('aula-recurso', $resource->id);
         $this->putJson("{$api}/secciones/{$sectionToken}?opaque=1", [
@@ -1543,7 +1543,7 @@ class AcademicModulesTest extends TestCase
         $aula = Aula::create(['ano_lectivo_id' => $this->year->id, 'grupo_id' => $this->group->id,
             'materia_id' => $this->subject->id]);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->getJson("{$api}/configuracion")->assertOk()
             ->assertJsonPath('data.permitir_edicion_periodos_cerrados', true);
         $sectionToken = $this->postJson("{$api}/".OpaqueUrlToken::for('aula', $aula->id).'/secciones?opaque=1', [
@@ -1589,7 +1589,7 @@ class AcademicModulesTest extends TestCase
         $aula = Aula::create(['ano_lectivo_id' => $this->year->id, 'grupo_id' => $this->group->id,
             'materia_id' => $this->subject->id]);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/aula';
+        $api = self::platformUrl('/api/aula');
         $this->getJson("{$api}/configuracion")->assertOk()
             ->assertJsonPath('data.puede_configurar_colores', true)
             ->assertJsonPath('data.periodos_configurables.0.nombre', 'Primer período');
@@ -1687,7 +1687,7 @@ class AcademicModulesTest extends TestCase
             'nivel_educativo' => 'preescolar', 'nombre' => 'Caritas', 'tipo' => 'imagenes']);
         $choice = EscalaOpcion::create(['escala_id' => $scale->id,
             'nombre' => 'Bien', 'orden' => 1, 'valor_equivalente' => '4', 'emoji' => '🙂', 'aprueba' => true]);
-        $url = 'http://localhost/api/config/escalas?opaque=1&ano_lectivo_token='.
+        $url = self::platformUrl('/api/config/escalas?opaque=1&ano_lectivo_token=').
             OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
@@ -1733,14 +1733,14 @@ class AcademicModulesTest extends TestCase
         $secondToken = OpaqueUrlToken::for('matricula', $secondEnrollment->id);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $catalog = $this->getJson('http://localhost/api/asistencias?opaque=1')->assertOk()->json('data');
+        $catalog = $this->getJson(self::platformUrl('/api/asistencias?opaque=1'))->assertOk()->json('data');
         $this->assertSame(OpaqueUrlToken::for('ano-lectivo', $this->year->id), $catalog['ano_lectivo_token']);
         $this->assertSame(['2027', '2026'], array_column($catalog['anos'], 'nombre'));
         $this->assertSame(OpaqueUrlToken::for('grupo', $this->group->id), $catalog['asignaciones'][0]['grupo_token']);
-        $futureCatalog = $this->getJson('http://localhost/api/asistencias?opaque=1&ano_lectivo_token='.
+        $futureCatalog = $this->getJson(self::platformUrl('/api/asistencias?opaque=1&ano_lectivo_token=').
             OpaqueUrlToken::for('ano-lectivo', $nextYear->id))->assertOk()->json('data');
         $this->assertSame([], $futureCatalog['asignaciones']);
-        $url = 'http://localhost/api/asistencias/planilla?opaque=1&asignacion_token='.$assignmentToken
+        $url = self::platformUrl('/api/asistencias/planilla?opaque=1&asignacion_token=').$assignmentToken
             .'&periodo_token='.OpaqueUrlToken::for('periodo', $period->id);
         $sheet = $this->getJson($url)->assertOk()->json('data');
         $this->assertSame(['2026-02-04', '2026-02-11', '2026-02-18', '2026-02-25'],
@@ -1754,7 +1754,7 @@ class AcademicModulesTest extends TestCase
             'fecha' => '2026-02-04', 'version' => 0,
             'marcas' => [['matricula_token' => $enrollmentToken, 'estado' => 'sin_marcar'],
                 ['matricula_token' => $secondToken, 'estado' => 'presente']]];
-        $this->putJson('http://localhost/api/asistencias?opaque=1', $payload)->assertOk();
+        $this->putJson(self::platformUrl('/api/asistencias?opaque=1'), $payload)->assertOk();
         $saved = $this->getJson($url)->assertOk()->json('data');
         $this->assertTrue($saved['columnas'][0]['registrada']);
         $this->assertSame('sin_marcar', $saved['columnas'][0]['marcas'][$enrollmentToken]);
@@ -1765,20 +1765,20 @@ class AcademicModulesTest extends TestCase
 
         $payload['version'] = 1;
         $payload['marcas'][0]['estado'] = 'ausente';
-        $this->putJson('http://localhost/api/asistencias?opaque=1', $payload)->assertOk();
+        $this->putJson(self::platformUrl('/api/asistencias?opaque=1'), $payload)->assertOk();
         $absent = $this->getJson($url)->assertOk()->json('data.estudiantes.0.resumen');
         $this->assertSame(1, $absent['registradas']);
         $this->assertSame(1, $absent['faltas_equivalentes']);
         $payload['version'] = 2;
         $payload['marcas'][0]['estado'] = 'sin_marcar';
-        $this->putJson('http://localhost/api/asistencias?opaque=1', $payload)->assertStatus(422);
+        $this->putJson(self::platformUrl('/api/asistencias?opaque=1'), $payload)->assertStatus(422);
         $period->update(['estado' => 'cerrado']);
         $closed = $this->getJson($url)->assertOk()->json('data');
         $this->assertSame('cerrado', $closed['periodo']['estado']);
         $this->assertFalse($closed['columnas'][0]['editable']);
         $this->assertSame('ausente', $closed['columnas'][0]['marcas'][$enrollmentToken]);
         $payload['marcas'][0]['estado'] = 'ausente';
-        $this->putJson('http://localhost/api/asistencias?opaque=1', $payload)->assertStatus(422);
+        $this->putJson(self::platformUrl('/api/asistencias?opaque=1'), $payload)->assertStatus(422);
     }
 
     public function test_preschool_grade_saves_choice_and_numeric_equivalent_but_reports_face(): void
@@ -2075,7 +2075,7 @@ class AcademicModulesTest extends TestCase
         $token = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $this->getJson("http://localhost/api/anos-lectivos/{$token}/revision-cierre?opaque=1")
+        $this->getJson(self::platformUrl("/api/anos-lectivos/{$token}/revision-cierre?opaque=1"))
             ->assertOk()->assertJsonPath('data.ano_token', $token)
             ->assertJsonMissingPath('data.ano_lectivo_id');
     }
@@ -2105,7 +2105,7 @@ class AcademicModulesTest extends TestCase
             'materia_token' => OpaqueUrlToken::for('materia', $this->subject->id),
             'periodo_token' => OpaqueUrlToken::for('periodo', $period->id),
         ];
-        $url = "http://localhost/api/siee/{$yearToken}/preparacion";
+        $url = self::platformUrl("/api/siee/{$yearToken}/preparacion");
         $this->getJson($url.'?'.http_build_query($selection))
             ->assertOk()->assertJsonPath('data.version', 0)->assertJsonPath('data.completa', false);
         $components = [['nombre' => 'Trabajos', 'modo' => 'SIMPLE_AVERAGE', 'peso' => '100',
@@ -2274,7 +2274,7 @@ class AcademicModulesTest extends TestCase
             'password' => 'StudentPassword123', 'role' => 'estudiante', 'status' => 'active']);
         $enrollment = Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $this->group->id,
             'ano_lectivo_id' => $this->year->id, 'estado' => 'activa']);
-        $base = 'http://localhost/api/evaluacion/planillas/'.OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
+        $base = self::platformUrl('/api/evaluacion/planillas/').OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
             .'/'.OpaqueUrlToken::for('periodo', $period->id);
         $path = $base.'/resultados-manuales/'.OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
         $this->withHeader('X-Tenant', $this->school->id)
@@ -2340,7 +2340,7 @@ class AcademicModulesTest extends TestCase
         $enrollment = Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $this->group->id,
             'ano_lectivo_id' => $this->year->id, 'estado' => 'activa']);
         $area = Area::findOrFail($this->subject->area_id);
-        $base = 'http://localhost/api/evaluacion/areas/manual';
+        $base = self::platformUrl('/api/evaluacion/areas/manual');
         $query = $base.'?opaque=1&grupo_token='.OpaqueUrlToken::for('grupo', $this->group->id)
             .'&periodo_token='.OpaqueUrlToken::for('periodo', $period->id);
         $path = $base.'/'.OpaqueUrlToken::for('grupo', $this->group->id)
@@ -2353,7 +2353,7 @@ class AcademicModulesTest extends TestCase
             ->assertForbidden();
         $this->withToken($this->rector->createToken('manual-area')->plainTextToken);
         app('auth')->forgetGuards();
-        $this->getJson('http://localhost/api/evaluacion/catalogo?opaque=1&vista=planillas&ano_lectivo_token='.
+        $this->getJson(self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=planillas&ano_lectivo_token=').
             OpaqueUrlToken::for('ano-lectivo', $this->year->id))
             ->assertOk()->assertJsonPath('data.anos.0.area_manual', true)
             ->assertJsonPath('data.can_manage_manual_areas', true);
@@ -2423,7 +2423,7 @@ class AcademicModulesTest extends TestCase
             'password' => 'StudentPassword123', 'role' => 'estudiante', 'status' => 'active']);
         $enrollment = Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $this->group->id,
             'ano_lectivo_id' => $this->year->id, 'estado' => 'activa']);
-        $base = 'http://localhost/api/evaluacion/anuales/manual';
+        $base = self::platformUrl('/api/evaluacion/anuales/manual');
         $groupToken = OpaqueUrlToken::for('grupo', $this->group->id);
         $subjectToken = OpaqueUrlToken::for('materia', $this->subject->id);
         $path = $base.'/'.$groupToken.'/'.OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
@@ -2509,7 +2509,7 @@ class AcademicModulesTest extends TestCase
             'motivo' => 'Resultado de período documentado', 'version' => 1,
             'updated_by' => $this->rector->id, 'created_at' => now(), 'updated_at' => now(),
         ]);
-        $base = 'http://localhost/api/evaluacion/anuales/manual';
+        $base = self::platformUrl('/api/evaluacion/anuales/manual');
         $groupToken = OpaqueUrlToken::for('grupo', $this->group->id);
         $path = $base.'/'.$groupToken.'/'.OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
         $payload = ['ambito' => 'materia', 'materia_token' => OpaqueUrlToken::for('materia', $this->subject->id),
@@ -2542,7 +2542,7 @@ class AcademicModulesTest extends TestCase
             'password' => 'StudentPassword123', 'role' => 'estudiante', 'status' => 'active']);
         $enrollment = Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $this->group->id,
             'ano_lectivo_id' => $this->year->id, 'estado' => 'activa']);
-        $base = 'http://localhost/api/evaluacion/anuales/manual';
+        $base = self::platformUrl('/api/evaluacion/anuales/manual');
         $groupToken = OpaqueUrlToken::for('grupo', $this->group->id);
         $path = $base.'/'.$groupToken.'/'.OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
         $payload = ['ambito' => 'area', 'area_token' => OpaqueUrlToken::for('area', $this->subject->area_id),
@@ -2592,7 +2592,7 @@ class AcademicModulesTest extends TestCase
             'password' => 'StudentPassword123', 'role' => 'estudiante', 'status' => 'active']);
         $enrollment = Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $this->group->id,
             'ano_lectivo_id' => $this->year->id, 'estado' => 'activa']);
-        $base = 'http://localhost/api/evaluacion/areas/manual';
+        $base = self::platformUrl('/api/evaluacion/areas/manual');
         $path = $base.'/'.OpaqueUrlToken::for('grupo', $this->group->id)
             .'/'.OpaqueUrlToken::for('periodo', $period->id)
             .'/'.OpaqueUrlToken::for('area', $this->subject->area_id)
@@ -2632,7 +2632,7 @@ class AcademicModulesTest extends TestCase
             'password' => 'StudentPassword123', 'role' => 'estudiante', 'status' => 'active']);
         $enrollment = Matricula::create(['estudiante_id' => $student->id, 'grupo_id' => $this->group->id,
             'ano_lectivo_id' => $this->year->id, 'estado' => 'activa']);
-        $path = 'http://localhost/api/evaluacion/planillas/'.OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
+        $path = self::platformUrl('/api/evaluacion/planillas/').OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
             .'/'.OpaqueUrlToken::for('periodo', $period->id).'/resultados-manuales/'
             .OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
         $this->withHeader('X-Tenant', $this->school->id)
@@ -2665,7 +2665,7 @@ class AcademicModulesTest extends TestCase
         $component = ComponenteEvaluacion::create(['asignacion_id' => $this->assignment->id,
             'periodo_id' => $period->id, 'nombre' => 'Proyecto', 'peso' => 100,
             'modo' => 'SIMPLE_AVERAGE', 'es_directo' => true, 'version' => 0]);
-        $base = 'http://localhost/api/evaluacion/planillas/'.OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
+        $base = self::platformUrl('/api/evaluacion/planillas/').OpaqueUrlToken::for('asignacion-docente', $this->assignment->id)
             .'/'.OpaqueUrlToken::for('periodo', $period->id);
         $componentToken = OpaqueUrlToken::for('componente-evaluacion', $component->id);
         $path = $base.'/componentes/'.$componentToken.'/resultados-manuales/'
@@ -2743,7 +2743,7 @@ class AcademicModulesTest extends TestCase
         $component = ComponenteEvaluacion::create(['asignacion_id' => $this->assignment->id,
             'periodo_id' => $period->id, 'nombre' => 'Proyecto', 'peso' => 100,
             'modo' => 'MANUAL', 'es_directo' => true, 'version' => 1]);
-        $path = 'http://localhost/api/evaluacion/planillas/'
+        $path = self::platformUrl('/api/evaluacion/planillas/')
             .OpaqueUrlToken::for('asignacion-docente', $this->assignment->id).'/'.OpaqueUrlToken::for('periodo', $period->id)
             .'/componentes/'.OpaqueUrlToken::for('componente-evaluacion', $component->id)
             .'/resultados-manuales/'.OpaqueUrlToken::for('matricula', $enrollment->id).'?opaque=1';
@@ -2859,7 +2859,7 @@ class AcademicModulesTest extends TestCase
     {
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.configurar', 'web'));
-        $api = 'http://localhost/api/siee/';
+        $api = self::platformUrl('/api/siee/');
         $token = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $otherSchool = Tenant::withoutEvents(fn () => Tenant::create([
             'id' => 'academic-other', 'name' => 'Otro colegio', 'slug' => 'academic-other',
@@ -2896,7 +2896,7 @@ class AcademicModulesTest extends TestCase
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.configurar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api';
+        $api = self::platformUrl('/api');
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $gradeToken = OpaqueUrlToken::for('grado', $this->group->grado_id);
         $subjectToken = OpaqueUrlToken::for('materia', $this->subject->id);
@@ -3163,7 +3163,7 @@ class AcademicModulesTest extends TestCase
     {
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.estructura.gestionar', 'web'));
-        $path = 'http://localhost/api/estructura/grados/'
+        $path = self::platformUrl('/api/estructura/grados/')
             .OpaqueUrlToken::for('grado', $this->group->grado_id).'?opaque=1';
         $payload = ['ano_lectivo_token' => OpaqueUrlToken::for('ano-lectivo', $this->year->id),
             'es_terminal' => true];
@@ -3927,7 +3927,7 @@ class AcademicModulesTest extends TestCase
         $newTeacher = User::create(['name' => 'Docente segundo', 'email' => 'new-teacher@test.test',
             'password' => 'TeacherPassword123', 'role' => 'docente', 'status' => 'active']);
         $newTeacher->assignRole('docente');
-        $url = 'http://localhost/api/asistencias?opaque=1';
+        $url = self::platformUrl('/api/asistencias?opaque=1');
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $studentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->teacher->createToken('web')->plainTextToken);
@@ -3961,7 +3961,7 @@ class AcademicModulesTest extends TestCase
             'matricula_id' => $enrollment->id, 'valor' => '4']);
 
         $this->getJson($url.'&asignacion_token='.$assignmentToken.'&fecha=2026-02-02')->assertForbidden();
-        $sheetUrl = 'http://localhost/api/asistencias/planilla?opaque=1&asignacion_token='.$assignmentToken
+        $sheetUrl = self::platformUrl('/api/asistencias/planilla?opaque=1&asignacion_token=').$assignmentToken
             .'&periodo_token='.OpaqueUrlToken::for('periodo', $period->id);
         $this->getJson($sheetUrl)->assertForbidden();
         $this->putJson($url, ['asignacion_token' => $assignmentToken,
@@ -4013,7 +4013,7 @@ class AcademicModulesTest extends TestCase
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.plan_estudios.gestionar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $url = 'http://localhost/api/asignaciones/grupo?opaque=1';
+        $url = self::platformUrl('/api/asignaciones/grupo?opaque=1');
         $this->postJson($url, [
             'ano_lectivo_token' => OpaqueUrlToken::for('ano-lectivo', $this->year->id),
             'grupo_token' => OpaqueUrlToken::for('grupo', $this->group->id),
@@ -4027,11 +4027,11 @@ class AcademicModulesTest extends TestCase
             'actividad_id' => $activity->id, 'valor' => '4']);
         $this->app['auth']->forgetGuards();
         $this->withToken($this->teacher->createToken('web')->plainTextToken);
-        $this->getJson('http://localhost/api/evaluacion/catalogo?opaque=1&vista=planillas')
+        $this->getJson(self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=planillas'))
             ->assertOk()->assertJsonCount(0, 'data.asignaciones');
         $this->app['auth']->forgetGuards();
         $this->withToken($newTeacher->createToken('web')->plainTextToken);
-        $this->getJson('http://localhost/api/evaluacion/catalogo?opaque=1&vista=planillas')
+        $this->getJson(self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=planillas'))
             ->assertOk()->assertJsonCount(2, 'data.asignaciones');
     }
 
@@ -4053,8 +4053,8 @@ class AcademicModulesTest extends TestCase
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
-        $policyUrl = "http://localhost/api/asistencias/politica/{$yearToken}?opaque=1";
-        $attendanceUrl = 'http://localhost/api/asistencias?opaque=1';
+        $policyUrl = self::platformUrl("/api/asistencias/politica/{$yearToken}?opaque=1");
+        $attendanceUrl = self::platformUrl('/api/asistencias?opaque=1');
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
         $this->putJson($policyUrl, ['max_faltas' => 0, 'max_porcentaje' => 60,
@@ -4118,8 +4118,8 @@ class AcademicModulesTest extends TestCase
             'asignacion_id' => $this->assignment->id, 'dia' => 'lunes',
             'hora_inicio' => '09:00', 'hora_fin' => '10:00',
         ], $this->rector);
-        $url = 'http://localhost/api/asistencias?opaque=1';
-        $requestUrl = 'http://localhost/api/asistencias/solicitudes?opaque=1';
+        $url = self::platformUrl('/api/asistencias?opaque=1');
+        $requestUrl = self::platformUrl('/api/asistencias/solicitudes?opaque=1');
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $studentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
         $slots = collect([$first, $second])->map(fn ($session) => [
@@ -4127,7 +4127,7 @@ class AcademicModulesTest extends TestCase
         ])->all();
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $this->putJson('http://localhost/api/asistencias/politica/'.OpaqueUrlToken::for('ano-lectivo', $this->year->id).'?opaque=1', [
+        $this->putJson(self::platformUrl('/api/asistencias/politica/').OpaqueUrlToken::for('ano-lectivo', $this->year->id).'?opaque=1', [
             'max_faltas' => 2, 'max_porcentaje' => null, 'combinacion' => 'cualquiera',
             'ambito' => 'periodo', 'tardes_por_falta' => 0, 'version' => 0,
         ])->assertOk();
@@ -4146,7 +4146,7 @@ class AcademicModulesTest extends TestCase
 
         $this->app['auth']->forgetGuards();
         $this->withToken($student->createToken('web')->plainTextToken);
-        $this->getJson('http://localhost/api/asistencias/mis-faltas?opaque=1')
+        $this->getJson(self::platformUrl('/api/asistencias/mis-faltas?opaque=1'))
             ->assertOk()->assertJsonCount(2, 'data.faltas');
         $created = $this->postJson($requestUrl, [
             'matricula_token' => $studentToken, 'asignacion_token' => $assignmentToken,
@@ -4164,13 +4164,13 @@ class AcademicModulesTest extends TestCase
         $this->withToken($this->teacher->createToken('web')->plainTextToken);
         $this->getJson($requestUrl.'&scope=docente&estado=revision_docente')
             ->assertOk()->assertJsonCount(1, 'data.solicitudes');
-        $this->putJson("http://localhost/api/asistencias/solicitudes/{$requestToken}/revision-docente?opaque=1", [
+        $this->putJson(self::platformUrl("/api/asistencias/solicitudes/{$requestToken}/revision-docente?opaque=1"), [
             'decision' => 'remitir', 'respuesta' => 'Incapacidad revisada por el docente.',
         ])->assertOk()->assertJsonPath('data.estado', 'pendiente_aprobacion');
 
         $this->app['auth']->forgetGuards();
         $this->withToken($secretary->createToken('web')->plainTextToken);
-        $resolutionUrl = "http://localhost/api/asistencias/solicitudes/{$requestToken}/resolucion?opaque=1";
+        $resolutionUrl = self::platformUrl("/api/asistencias/solicitudes/{$requestToken}/resolucion?opaque=1");
         $this->putJson($resolutionUrl, ['decision' => 'aprobar', 'respuesta' => 'Autorizado.'])->assertForbidden();
         $secretary->givePermissionTo(Permission::findOrCreate('asistencia.correccion.aprobar', 'web'));
         app(TenantPlanAccess::class)->forget();
@@ -4195,7 +4195,7 @@ class AcademicModulesTest extends TestCase
             'asignacion_token' => $assignmentToken, 'marcas' => [$laterSlot],
             'motivo' => 'Corrección solicitada directamente por el docente.'])
             ->assertCreated()->assertJsonPath('data.estado', 'pendiente_aprobacion');
-        $directUrl = 'http://localhost/api/asistencias/solicitudes/'.$direct->json('data.token').'/resolucion?opaque=1';
+        $directUrl = self::platformUrl('/api/asistencias/solicitudes/').$direct->json('data.token').'/resolucion?opaque=1';
         $this->app['auth']->forgetGuards();
         $this->withToken($secretary->createToken('web')->plainTextToken);
         $this->putJson($directUrl, ['decision' => 'rechazar', 'respuesta' => 'Se requiere otra revisión.'])
@@ -4211,7 +4211,7 @@ class AcademicModulesTest extends TestCase
             ->assertCreated()->assertJsonPath('data.estado', 'pendiente_aprobacion');
         $this->app['auth']->forgetGuards();
         $this->withToken($secretary->createToken('web')->plainTextToken);
-        $this->putJson('http://localhost/api/asistencias/solicitudes/'.$resubmitted->json('data.token')
+        $this->putJson(self::platformUrl('/api/asistencias/solicitudes/').$resubmitted->json('data.token')
             .'/resolucion?opaque=1', ['decision' => 'aprobar'])
             ->assertOk()->assertJsonPath('data.estado', 'aprobada');
         $this->assertSame(3, DB::table('asistencia_marcas')->where('matricula_id', $enrollment->id)
@@ -4433,7 +4433,7 @@ class AcademicModulesTest extends TestCase
             'fecha' => '2026-09-25', 'created_by' => $this->rector->id, 'institucional' => true]);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api';
+        $api = self::platformUrl('/api');
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
@@ -4464,7 +4464,7 @@ class AcademicModulesTest extends TestCase
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.plan_estudios.gestionar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api';
+        $api = self::platformUrl('/api');
         $gradeToken = OpaqueUrlToken::for('grado', $this->group->grado_id);
         $areaToken = OpaqueUrlToken::for('area', $this->subject->area_id);
 
@@ -4489,7 +4489,7 @@ class AcademicModulesTest extends TestCase
         [$period] = $this->gradeFixture();
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api';
+        $api = self::platformUrl('/api');
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
 
@@ -4506,7 +4506,7 @@ class AcademicModulesTest extends TestCase
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.plan_estudios.gestionar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api';
+        $api = self::platformUrl('/api');
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $areaToken = OpaqueUrlToken::for('area', $this->subject->area_id);
         $levelToken = OpaqueUrlToken::for('nivel', $this->group->grado->nivel_id);
@@ -4582,7 +4582,7 @@ class AcademicModulesTest extends TestCase
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.plan_estudios.gestionar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/catalogos-academicos?opaque=1';
+        $api = self::platformUrl('/api/catalogos-academicos?opaque=1');
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $sedeToken = OpaqueUrlToken::for('sede', $this->group->sede_id);
         $journeyToken = OpaqueUrlToken::for('jornada', $this->group->jornada_id);
@@ -4622,7 +4622,7 @@ class AcademicModulesTest extends TestCase
             'estructura/grupos', 'estructura/bloques-horarios', 'estructura/espacios-fisicos',
             'plan-estudios/areas', 'plan-estudios/materias',
         ] as $path) {
-            $data = $this->getJson("http://localhost/api/{$path}?opaque=1&ano_lectivo_token={$yearToken}")
+            $data = $this->getJson(self::platformUrl("/api/{$path}?opaque=1&ano_lectivo_token={$yearToken}"))
                 ->assertOk()->json('data');
             $this->assertDoesNotMatchRegularExpression('/"(?:id|[a-z_]+_id|[a-z_]+_ids)"\s*:/',
                 json_encode($data, JSON_THROW_ON_ERROR), $path);
@@ -4820,7 +4820,7 @@ class AcademicModulesTest extends TestCase
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/eventos';
+        $api = self::platformUrl('/api/eventos');
         $groupToken = OpaqueUrlToken::for('grupo', $this->group->id);
         $subjectToken = OpaqueUrlToken::for('materia', $this->subject->id);
         $catalog = $this->getJson("{$api}/catalogo?opaque=1")
@@ -4870,7 +4870,7 @@ class AcademicModulesTest extends TestCase
         $event->grupos()->attach($this->group->id);
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->teacher->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/eventos';
+        $api = self::platformUrl('/api/eventos');
         $eventToken = OpaqueUrlToken::for('evento', $event->id);
         $groupToken = OpaqueUrlToken::for('grupo', $this->group->id);
         $subjectToken = OpaqueUrlToken::for('materia', $this->subject->id);
@@ -4894,7 +4894,7 @@ class AcademicModulesTest extends TestCase
         $unassigned->assignRole('docente');
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($unassigned->createToken('web')->plainTextToken);
-        $this->postJson('http://localhost/api/eventos?opaque=1', [
+        $this->postJson(self::platformUrl('/api/eventos?opaque=1'), [
             'titulo' => 'Evento no asignado', 'descripcion' => 'No procede', 'fecha' => '2026-09-25',
             'categoria' => 'actividad', 'institucional' => false,
             'grupo_tokens' => [OpaqueUrlToken::for('grupo', $this->group->id)],
@@ -4980,7 +4980,7 @@ class AcademicModulesTest extends TestCase
 
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $url = 'http://localhost/api/evaluacion/catalogo?opaque=1&vista=boletines'
+        $url = self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=boletines')
             .'&ano_lectivo_token='.OpaqueUrlToken::for('ano-lectivo', $this->year->id)
             .'&matriculas_per_page=5';
         $firstResponse = $this->getJson($url)->assertOk()->assertJsonPath('data.pagination.matriculas.total', 6)
@@ -5010,7 +5010,7 @@ class AcademicModulesTest extends TestCase
             ->assertOk()->json('data.matriculas'))
             ->keyBy('estudiante.name');
         $this->assertFalse($afterRecovery['Estudiante']['tiene_resultados_reprobados']);
-        $this->getJson('http://localhost/api/evaluacion/boletines/'.OpaqueUrlToken::for('matricula', $failed->id).'?opaque=1')
+        $this->getJson(self::platformUrl('/api/evaluacion/boletines/').OpaqueUrlToken::for('matricula', $failed->id).'?opaque=1')
             ->assertOk()->assertJsonPath('data.asignaturas.0.periodos.0.origen', 'recuperacion');
     }
 
@@ -5154,7 +5154,7 @@ class AcademicModulesTest extends TestCase
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $subjectToken = OpaqueUrlToken::for('materia', $this->subject->id);
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
-        $url = "http://localhost/api/anos-lectivos/{$yearToken}/promociones";
+        $url = self::platformUrl("/api/anos-lectivos/{$yearToken}/promociones");
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
 
@@ -5173,7 +5173,7 @@ class AcademicModulesTest extends TestCase
         $this->getJson($url.'?opaque=1&grupo_token='.$groupToken)->assertOk()
             ->assertJsonPath('meta.total', 0)->assertJsonPath('grupos.1.token', $groupToken);
         $this->getJson($url.'?opaque=1&grupo_token='.$enrollmentToken)->assertNotFound();
-        $this->getJson("http://localhost/api/anos-lectivos/{$enrollmentToken}/promociones?opaque=1")
+        $this->getJson(self::platformUrl("/api/anos-lectivos/{$enrollmentToken}/promociones?opaque=1"))
             ->assertNotFound();
         $this->putJson($url.'/politica?opaque=1', [
             'max_reprobadas' => 0, 'materias_obligatorias' => [$enrollmentToken],
@@ -5340,7 +5340,7 @@ class AcademicModulesTest extends TestCase
             'actividad_id' => $activity->id, 'matricula_id' => $enrollment->id,
             'valor' => '2', 'version' => 0, 'motivo' => 'Evaluación del período',
         ]]);
-        $base = 'http://localhost/api/evaluacion/recuperaciones';
+        $base = self::platformUrl('/api/evaluacion/recuperaciones');
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
@@ -5389,7 +5389,7 @@ class AcademicModulesTest extends TestCase
             'actividad_id' => $activity->id, 'matricula_id' => $enrollment->id,
             'valor' => '2', 'version' => 0, 'motivo' => 'Evaluación del período',
         ]]);
-        $base = 'http://localhost/api/evaluacion/recuperaciones';
+        $base = self::platformUrl('/api/evaluacion/recuperaciones');
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
@@ -5446,7 +5446,7 @@ class AcademicModulesTest extends TestCase
         [$period, $enrollment, $activity] = $this->gradeFixture();
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/evaluacion';
+        $api = self::platformUrl('/api/evaluacion');
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
@@ -5490,7 +5490,7 @@ class AcademicModulesTest extends TestCase
         [$period, $enrollment, $activity] = $this->gradeFixture();
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/evaluacion';
+        $api = self::platformUrl('/api/evaluacion');
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $periodToken = OpaqueUrlToken::for('periodo', $period->id);
         $enrollmentToken = OpaqueUrlToken::for('matricula', $enrollment->id);
@@ -5532,7 +5532,7 @@ class AcademicModulesTest extends TestCase
         $this->rector->givePermissionTo(Permission::findOrCreate('academico.plan_estudios.gestionar', 'web'));
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->rector->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api';
+        $api = self::platformUrl('/api');
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
         $assignmentToken = OpaqueUrlToken::for('asignacion-docente', $this->assignment->id);
         $groupToken = OpaqueUrlToken::for('grupo', $this->group->id);
@@ -5583,7 +5583,7 @@ class AcademicModulesTest extends TestCase
         $other->assignRole('estudiante');
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($this->teacher->createToken('web')->plainTextToken);
-        $api = 'http://localhost/api/catalogos-academicos?opaque=1';
+        $api = self::platformUrl('/api/catalogos-academicos?opaque=1');
 
         $students = $this->getJson($api.'&tipo=estudiantes')->assertOk()->json('data');
         $this->assertSame([OpaqueUrlToken::for('usuario', $enrollment->estudiante_id)],
@@ -5696,7 +5696,7 @@ class AcademicModulesTest extends TestCase
     public function test_legacy_manual_enrollment_endpoint_is_not_exposed(): void
     {
         $this->actingAs($this->rector);
-        $this->postJson('http://localhost/api/evaluacion/matriculas', [
+        $this->postJson(self::platformUrl('/api/evaluacion/matriculas'), [
             'grupo_id' => $this->group->id, 'estudiante_id' => $this->teacher->id,
         ])->assertNotFound();
         $this->assertDatabaseCount('matriculas', 0);

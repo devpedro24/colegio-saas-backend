@@ -20,6 +20,7 @@ use App\Support\Storage\StoredFilePublicToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Support\Storage\DiskFile;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -197,7 +198,7 @@ final class AulaMedioController extends Controller
         $stored = StoredFilePublicToken::findForTenant((string) tenant()->id, $fileToken);
         abort_unless($stored && $stored->mime === $mime && Storage::disk($stored->disk)->exists($stored->path), 404);
 
-        return response()->file(Storage::disk($stored->disk)->path($stored->path),
+        return DiskFile::respond($stored->disk, $stored->path,
             ['Content-Type' => $mime, 'Content-Disposition' => 'inline', 'Cache-Control' => 'private, no-store',
                 'X-Content-Type-Options' => 'nosniff']);
     }

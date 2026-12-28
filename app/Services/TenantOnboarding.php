@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Models\Academico\DatosInstitucionales;
 use App\Models\User;
+use App\Support\Storage\DiskFile;
 use App\Support\Storage\StorageService;
 use Illuminate\Support\Facades\Storage;
 
@@ -31,24 +32,16 @@ final class TenantOnboarding
         return Storage::disk('tenant')->exists($legacy) ? $legacy : $path;
     }
 
-    public static function logoFile(): ?string
-    {
-        $disk = Storage::disk('tenant');
-        $path = self::logoReadPath();
-
-        return $disk->exists($path) ? $disk->path($path) : null;
-    }
-
     public static function logoUrl(?DatosInstitucionales $institution = null): ?string
     {
-        $file = self::logoFile();
-        if ($file === null) {
+        $path = self::logoReadPath();
+        if (! Storage::disk('tenant')->exists($path)) {
             return null;
         }
 
         $institution ??= DatosInstitucionales::query()->first();
         $version = substr($institution?->logo_version
-            ?: hash_file('sha256', $file), 0, 12);
+            ?: DiskFile::sha256('tenant', $path), 0, 12);
 
         return '/api/branding/logo?v='.$version;
     }

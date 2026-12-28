@@ -85,24 +85,24 @@ final class CommercialPlanTest extends TestCase
         $this->admin();
         \Illuminate\Support\Facades\Event::fake([\App\Events\ApplicationChanged::class]);
         $contract = ['students' => 45, 'sites' => 2, 'addons' => ['asistencia']];
-        $this->postJson('/api/plans/quote', ['plan' => 'estandar', 'subscription' => $contract, 'monthly_total' => 1])
+        $this->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'estandar', 'subscription' => $contract, 'monthly_total' => 1])
             ->assertOk()->assertJsonPath('quote.monthly_total', 91500)->assertJsonPath('quote.annual_reference', 1098000)
             ->assertJsonMissingPath('quote.id');
         \Illuminate\Support\Facades\Event::assertNotDispatched(\App\Events\ApplicationChanged::class);
         foreach ([0, 1, 29] as $invalid) {
             $contract['students'] = $invalid;
-            $this->postJson('/api/plans/quote', ['plan' => 'estandar', 'subscription' => $contract])
+            $this->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'estandar', 'subscription' => $contract])
                 ->assertUnprocessable()->assertJsonValidationErrors('subscription.students');
-            $this->postJson('/api/colegios', ['name' => 'Invalid', 'slug' => 'invalid', 'plan' => 'estandar',
+            $this->postJson(self::platformUrl('/api/colegios'), ['name' => 'Invalid', 'slug' => 'invalid', 'plan' => 'estandar',
                 'rector_email' => 'invalid@capacity.test', 'subscription' => $contract])
                 ->assertUnprocessable()->assertJsonValidationErrors('subscription.students');
         }
         $contract['students'] = 30;
         $contract['sites'] = 0;
-        $this->postJson('/api/plans/quote', ['plan' => 'estandar', 'subscription' => $contract])
+        $this->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'estandar', 'subscription' => $contract])
             ->assertUnprocessable()->assertJsonValidationErrors('subscription.sites');
         $contract = ['students' => 30, 'sites' => 1, 'addons' => ['dian']];
-        $this->postJson('/api/plans/quote', ['plan' => 'estandar', 'subscription' => $contract])->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'estandar', 'subscription' => $contract])->assertUnprocessable();
     }
 
     public function test_school_upgrades_are_isolated_and_inherited_by_sites(): void
@@ -142,13 +142,13 @@ final class CommercialPlanTest extends TestCase
     public function test_only_two_plans_are_listed_and_regular_users_cannot_quote(): void
     {
         $this->admin();
-        $this->getJson('/api/plans')->assertOk()->assertJsonCount(2, 'data');
-        $this->postJson('/api/plans', ['key' => 'third', 'name' => 'Third'])->assertUnprocessable();
+        $this->getJson(self::platformUrl('/api/plans'))->assertOk()->assertJsonCount(2, 'data');
+        $this->postJson(self::platformUrl('/api/plans'), ['key' => 'third', 'name' => 'Third'])->assertUnprocessable();
         $teacher = User::create(['name' => 'Teacher', 'email' => 'price-teacher@example.test', 'password' => 'Password1!',
             'role' => 'docente', 'status' => 'active']);
         app('auth')->forgetGuards();
         $this->withToken($teacher->createToken('web')->plainTextToken)
-            ->postJson('/api/plans/quote', ['plan' => 'premium', 'subscription' => ['students' => 30, 'sites' => 1, 'addons' => []]])->assertForbidden();
+            ->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'premium', 'subscription' => ['students' => 30, 'sites' => 1, 'addons' => []]])->assertForbidden();
     }
 
     public function test_contracted_capacity_is_enforced_before_creating_an_extra_student(): void
@@ -210,31 +210,31 @@ final class CommercialPlanTest extends TestCase
                 'parent_id' => 'member-active', 'tipo' => Tenant::TIPO_SEDE, 'status' => Tenant::STATUS_ACTIVE]);
         });
 
-        $this->getJson('/api/colegios?active_only=1')->assertUnauthorized();
-        $route = '/api/colegios/member-active/membership-status';
+        $this->getJson(self::platformUrl('/api/colegios?active_only=1'))->assertUnauthorized();
+        $route = self::platformUrl('/api/colegios/member-active/membership-status');
         $this->patchJson($route, ['status' => 'pending'])->assertUnauthorized();
         $this->admin();
 
-        $this->getJson('/api/colegios')->assertOk()->assertJsonPath('meta.total', 2);
-        $this->getJson('/api/colegios?active_only=1')->assertOk()
+        $this->getJson(self::platformUrl('/api/colegios'))->assertOk()->assertJsonPath('meta.total', 2);
+        $this->getJson(self::platformUrl('/api/colegios?active_only=1'))->assertOk()
             ->assertJsonPath('meta.total', 1)
             ->assertJsonPath('data.0.slug', 'member-active')
             ->assertJsonPath('data.0.membership_status', 'active')
             ->assertJsonMissingPath('data.0.id');
 
         $this->patchJson($route, ['status' => 'deleted'])->assertUnprocessable();
-        $this->patchJson('/api/colegios/42/membership-status', ['status' => 'active'])->assertNotFound();
-        $this->patchJson('/api/colegios/member-child/membership-status', ['status' => 'active'])->assertNotFound();
+        $this->patchJson(self::platformUrl('/api/colegios/42/membership-status'), ['status' => 'active'])->assertNotFound();
+        $this->patchJson(self::platformUrl('/api/colegios/member-child/membership-status'), ['status' => 'active'])->assertNotFound();
 
         $this->patchJson($route, ['status' => 'suspended'])->assertOk()
             ->assertJsonPath('colegio.membership_status', 'suspended')
             ->assertJsonPath('colegio.status', 'active')
             ->assertJsonMissingPath('colegio.id');
-        $this->getJson('/api/colegios?active_only=1')->assertOk()->assertJsonPath('meta.total', 0);
+        $this->getJson(self::platformUrl('/api/colegios?active_only=1'))->assertOk()->assertJsonPath('meta.total', 0);
         foreach (['pending', 'active'] as $status) {
             $this->patchJson($route, ['status' => $status])->assertOk()
                 ->assertJsonPath('colegio.membership_status', $status);
-            $this->getJson('/api/colegios/member-active')->assertOk()
+            $this->getJson(self::platformUrl('/api/colegios/member-active'))->assertOk()
                 ->assertJsonPath('colegio.membership_status', $status);
         }
         $this->assertDatabaseHas('platform_audit_logs', ['recurso' => 'colegio.membresia', 'accion' => 'UPDATE']);
@@ -257,7 +257,7 @@ final class CommercialPlanTest extends TestCase
             Tenant::create(['id' => 'billing-school', 'name' => 'Billing school', 'slug' => 'billing-school',
                 'tipo' => Tenant::TIPO_COLEGIO, 'status' => Tenant::STATUS_ACTIVE, 'timezone' => 'America/Bogota']);
         });
-        $route = '/api/colegios/billing-school/membership-status';
+        $route = self::platformUrl('/api/colegios/billing-school/membership-status');
         $this->patchJson($route, ['billing_date' => '2028-01-31'])->assertUnauthorized();
         $this->admin();
 
@@ -270,9 +270,9 @@ final class CommercialPlanTest extends TestCase
             ->assertJsonMissingPath('colegio.id');
 
         $this->travelTo(CarbonImmutable::parse('2028-03-01T04:59:00Z'));
-        $this->getJson('/api/colegios')->assertOk()->assertJsonPath('data.0.next_billing_date', '2028-02-29');
+        $this->getJson(self::platformUrl('/api/colegios'))->assertOk()->assertJsonPath('data.0.next_billing_date', '2028-02-29');
         $this->travelTo(CarbonImmutable::parse('2028-03-01T05:00:00Z'));
-        $this->getJson('/api/colegios')->assertOk()->assertJsonPath('data.0.next_billing_date', '2028-03-31');
+        $this->getJson(self::platformUrl('/api/colegios'))->assertOk()->assertJsonPath('data.0.next_billing_date', '2028-03-31');
 
         $this->patchJson($route, ['status' => 'suspended', 'billing_date' => '2028-04-30'])->assertOk()
             ->assertJsonPath('colegio.next_billing_date', '2028-04-30')
@@ -300,12 +300,12 @@ final class CommercialPlanTest extends TestCase
         $school->update(['status' => Tenant::STATUS_ACTIVE]);
         $otherRector = $other->run(fn () => PublicIdentityToken::forUser(User::where('role', 'rector')->firstOrFail()));
 
-        $base = 'http://localhost/api';
+        $base = self::platformUrl('/api');
         $login = $this->postJson($base.'/login', ['email' => $admin->email, 'password' => 'Password!123'])->assertOk();
         $csrf = $login->getCookie(BrowserAuthCookies::CSRF, false)->getValue();
         $this->withUnencryptedCookies([BrowserAuthCookies::PLATFORM => $login->getCookie(BrowserAuthCookies::PLATFORM, false)->getValue(),
             BrowserAuthCookies::CSRF => $csrf]);
-        $this->withHeader('Origin', 'http://localhost')->withHeader('X-CSRF-Token', $csrf);
+        $this->withHeader('Origin', self::platformUrl())->withHeader('X-CSRF-Token', $csrf);
         app('auth')->forgetGuards();
         $this->getJson($base.'/school-rbac/roles')->assertNotFound();
         $start = $this->postJson($base.'/platform/impersonar', ['colegio_slug' => $school->slug])->assertOk();
@@ -332,16 +332,16 @@ final class CommercialPlanTest extends TestCase
     {
         $this->admin();
         $contract = ['students' => 45, 'sites' => 2, 'addons' => ['asistencia'], 'discount_percent' => 12.5];
-        $this->postJson('/api/plans/quote', ['plan' => 'estandar', 'subscription' => $contract])
+        $this->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'estandar', 'subscription' => $contract])
             ->assertOk()->assertJsonPath('quote.subtotal', 91500)->assertJsonPath('quote.discount_total', 11438)
             ->assertJsonPath('quote.monthly_total', 80062)->assertJsonPath('quote.annual_reference', 960744);
         foreach ([-1, 101, 12.345] as $invalid) {
             $contract['discount_percent'] = $invalid;
-            $this->postJson('/api/plans/quote', ['plan' => 'estandar', 'subscription' => $contract])
+            $this->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'estandar', 'subscription' => $contract])
                 ->assertUnprocessable()->assertJsonValidationErrors('subscription.discount_percent');
         }
         $contract['discount_percent'] = 100;
-        $this->postJson('/api/plans/quote', ['plan' => 'estandar', 'subscription' => $contract])
+        $this->postJson(self::platformUrl('/api/plans/quote'), ['plan' => 'estandar', 'subscription' => $contract])
             ->assertOk()->assertJsonPath('quote.monthly_total', 0);
     }
 
@@ -349,7 +349,7 @@ final class CommercialPlanTest extends TestCase
     {
         $this->admin();
         $plan = Plan::where('key', 'premium')->firstOrFail();
-        $this->putJson('/api/plans/premium', ['key' => 'premium', 'name' => 'Premium',
+        $this->putJson(self::platformUrl('/api/plans/premium'), ['key' => 'premium', 'name' => 'Premium',
             'features' => [...$plan->features, 'simat', 'dian']])->assertOk();
         $this->assertContains('simat', $plan->fresh()->features);
         $this->assertContains('aula_colores', $plan->fresh()->features);
@@ -358,24 +358,24 @@ final class CommercialPlanTest extends TestCase
         $this->assertNotContains('simat', SchoolSubscription::effective($school)->features);
         $this->assertNotContains('dian', SchoolSubscription::effective($school)->features);
         $this->assertNotContains('aula_colores', array_column(PlanCatalog::features(), 'key'));
-        $response = $this->getJson('/api/plans/offers')->assertOk()->assertJsonCount(2, 'data')
+        $response = $this->getJson(self::platformUrl('/api/plans/offers'))->assertOk()->assertJsonCount(2, 'data')
             ->assertJsonPath('current', null)->assertJsonMissingPath('data.0.id');
         $this->assertContains('simat', $response->json('data.1.features'));
-        $this->getJson('/api/plans/offers?students=60&sites=3')
+        $this->getJson(self::platformUrl('/api/plans/offers?students=60&sites=3'))
             ->assertOk()->assertJsonPath('data.0.quote.monthly_total', 120000)
             ->assertJsonPath('data.1.quote.monthly_total', 150000);
-        $this->getJson('/api/plans/offers?students=0')->assertUnprocessable();
-        $this->getJson('/api/plans/offers?sites=0')->assertUnprocessable();
+        $this->getJson(self::platformUrl('/api/plans/offers?students=0'))->assertUnprocessable();
+        $this->getJson(self::platformUrl('/api/plans/offers?sites=0'))->assertUnprocessable();
     }
 
     public function test_comparison_switches_to_proposal_after_one_thousand_students_or_five_sites(): void
     {
         $this->admin();
-        $this->getJson('/api/plans/offers?students=1000&sites=5')->assertOk()
+        $this->getJson(self::platformUrl('/api/plans/offers?students=1000&sites=5'))->assertOk()
             ->assertJsonPath('comparison.requires_proposal', false)
             ->assertJsonPath('comparison.premium_after_students', 400);
         foreach (['students=1001&sites=1', 'students=30&sites=6'] as $query) {
-            $this->getJson('/api/plans/offers?'.$query)->assertOk()
+            $this->getJson(self::platformUrl('/api/plans/offers?').$query)->assertOk()
                 ->assertJsonPath('comparison.requires_proposal', true);
         }
     }
@@ -386,7 +386,7 @@ final class CommercialPlanTest extends TestCase
         $this->seed(\Database\Seeders\DatabaseSeeder::class);
         $this->withoutMiddleware(\App\Http\Middleware\EnsureOnboardingComplete::class);
         $this->admin();
-        $this->postJson('/api/colegios', ['name' => 'Colegio comercial', 'slug' => 'colegio-comercial',
+        $this->postJson(self::platformUrl('/api/colegios'), ['name' => 'Colegio comercial', 'slug' => 'colegio-comercial',
             'rector_email' => 'rector@commercial.test', 'plan' => 'estandar',
             'subscription' => ['students' => 60, 'sites' => 2, 'addons' => ['asistencia'], 'discount_percent' => 10,
                 'customized' => true, 'pricing_override' => ['student_monthly' => 1400, 'included_sites' => 2, 'additional_site_monthly' => 10000]]])
@@ -394,7 +394,7 @@ final class CommercialPlanTest extends TestCase
             ->assertJsonPath('colegio.subscription.customized', true)
             ->assertJsonPath('colegio.subscription.pricing_override.student_monthly', 1400)
             ->assertJsonPath('colegio.subscription.discount_percent', 10);
-        $this->patchJson('/api/colegios/colegio-comercial/membership-status', ['billing_date' => '2028-02-20'])
+        $this->patchJson(self::platformUrl('/api/colegios/colegio-comercial/membership-status'), ['billing_date' => '2028-02-20'])
             ->assertOk()->assertJsonPath('colegio.next_billing_date', '2028-03-20');
         $school = Tenant::where('slug', 'colegio-comercial')->firstOrFail();
         $token = $school->run(function (): string {
@@ -404,7 +404,7 @@ final class CommercialPlanTest extends TestCase
         });
         $school->update(['status' => 'active']);
         app('auth')->forgetGuards();
-        $base = 'http://colegio-comercial.localhost/api';
+        $base = self::schoolUrl('colegio-comercial', '/api');
         $this->withToken($token)->getJson($base.'/subscription?school=otro-colegio')->assertOk()
             ->assertJsonPath('school', 'Colegio comercial')
             ->assertJsonPath('billing_date', '2028-02-20')

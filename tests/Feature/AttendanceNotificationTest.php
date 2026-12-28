@@ -125,7 +125,7 @@ class AttendanceNotificationTest extends TestCase
         $admin = User::create(['name' => 'Admin', 'email' => 'dashboard@example.test', 'password' => bcrypt('Temporary1!abc'),
             'role' => 'superadmin', 'status' => 'active', 'must_change_password' => false]);
         $this->withToken($admin->createToken('test')->plainTextToken);
-        $url = 'http://localhost/api/platform/dashboard/resumen';
+        $url = self::platformUrl('/api/platform/dashboard/resumen');
         $before = $this->getJson($url)->assertOk()->json('data');
         $rows = [];
         for ($i = 0; $i < 32; $i++) {
@@ -509,7 +509,7 @@ class AttendanceNotificationTest extends TestCase
                 'groupToken' => OpaqueUrlToken::for('grupo', $group->id), 'areaToken' => OpaqueUrlToken::for('area', $area->id),
                 'subjectToken' => OpaqueUrlToken::for('materia', $subject->id)];
         });
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $fixture = [...$tokens, 'school' => $school, 'base' => $base,
             'sheet' => $base.'/evaluacion/planillas/'.$tokens['assignmentToken'].'/'.$tokens['periodToken']];
         $this->gradebookAuthenticate($fixture, 'rector');

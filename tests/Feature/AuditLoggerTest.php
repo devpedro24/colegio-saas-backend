@@ -49,7 +49,7 @@ class AuditLoggerTest extends TestCase
         $query = http_build_query(['desde' => '2026-12-10', 'hasta' => '2026-12-10',
             'recurso' => 'prueba_fechas', 'timezone' => 'America/Bogota']);
         $result = $this->withToken($admin->createToken('platform')->plainTextToken)
-            ->getJson('/api/platform/auditoria?'.$query)->assertOk()->assertJsonPath('total', 2);
+            ->getJson(self::platformUrl('/api/platform/auditoria?').$query)->assertOk()->assertJsonPath('total', 2);
         $result->assertJsonPath('data.0.valor_nuevo.evento', 'fin')
             ->assertJsonPath('data.1.valor_nuevo.evento', 'inicio');
     }

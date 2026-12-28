@@ -9,7 +9,9 @@ use App\Models\Academico\BoletinPlantilla;
 use App\Support\Storage\ReadableStorageName;
 use App\Support\Storage\StorageService;
 use App\Support\StudentRosterName;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 
 /** PDF bytes stay immutable; readable folders follow the saved template title. */
 final class BulletinArchive
@@ -55,10 +57,21 @@ final class BulletinArchive
         abort(409, 'No se pudo reservar un nombre para el boletín.');
     }
 
-    /** The tenant disk is local: exclusive creation prevents concurrent name collisions. */
+    /** Reserve an immutable path before storing the issued PDF. */
     public static function write(BoletinEmision $issue, string $bytes): string
     {
         $disk = Storage::disk('tenant');
+        if (! ($disk->getAdapter() instanceof LocalFilesystemAdapter)) {
+            $reference = StorageService::tenantFolder(tenant()).'/boletines';
+
+            return Cache::lock('boletin-archivo:'.hash('sha256', $reference), 90)->block(30,
+                function () use ($disk, $issue, $bytes): string {
+                    $path = self::path($issue);
+                    abort_unless($disk->put($path, $bytes), 500, 'No se pudo guardar el PDF privado.');
+
+                    return $path;
+                });
+        }
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $path = self::path($issue);
             abort_unless($disk->makeDirectory(dirname($path)), 500, 'No se pudo crear la carpeta del boletín.');

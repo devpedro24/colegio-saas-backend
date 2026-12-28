@@ -47,23 +47,23 @@ class RealtimeHttpTest extends TestCase
         }
         config(['broadcasting.default' => 'reverb']);
         $channel = ['channel_name' => 'private-tenant.'.TenantChannelName::tokenForId((string) $tenant->id), 'socket_id' => '123.456'];
-        $this->withToken($token)->postJson('http://'.$tenant->slug.'.localhost/api/broadcasting/auth', $channel)
+        $this->withToken($token)->postJson(self::schoolUrl($tenant->slug, '/api/broadcasting/auth'), $channel)
             ->assertOk()->assertJsonStructure(['auth']);
-        $this->getJson('http://'.$tenant->slug.'.localhost/api/onboarding/status')->assertOk();
-        $this->getJson('http://'.$tenant->slug.'.localhost/api/me')->assertOk();
+        $this->getJson(self::schoolUrl($tenant->slug, '/api/onboarding/status'))->assertOk();
+        $this->getJson(self::schoolUrl($tenant->slug, '/api/me'))->assertOk();
         // Esta prueba cubre lecturas autenticadas aun si la cuenta de provisionamiento
         // todavia no completa el onboarding institucional.
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
-        $this->getJson('http://'.$tenant->slug.'.localhost/api/estructura/sedes?opaque=1')->assertOk();
-        $this->getJson('http://'.$tenant->slug.'.localhost/api/evaluacion/catalogo?vista=matriculas&opaque=1')->assertOk();
+        $this->getJson(self::schoolUrl($tenant->slug, '/api/estructura/sedes?opaque=1'))->assertOk();
+        $this->getJson(self::schoolUrl($tenant->slug, '/api/evaluacion/catalogo?vista=matriculas&opaque=1'))->assertOk();
         Event::assertNotDispatched(ApplicationChanged::class);
-        $this->postJson('http://'.$tenant->slug.'.localhost/api/broadcasting/auth', [...$channel, 'channel_name' => 'private-tenant.another'])
+        $this->postJson(self::schoolUrl($tenant->slug, '/api/broadcasting/auth'), [...$channel, 'channel_name' => 'private-tenant.another'])
             ->assertForbidden();
         tenancy()->end();
         app('auth')->forgetGuards();
-        $this->withHeader('X-Tenant', $tenant->id)->postJson('http://localhost/api/tenant-broadcasting/auth', $channel)
+        $this->withHeader('X-Tenant', $tenant->id)->postJson(self::platformUrl('/api/tenant-broadcasting/auth'), $channel)
             ->assertOk()->assertJsonStructure(['auth']);
-        $this->postJson('http://localhost/api/tenant-broadcasting/auth', [...$channel, 'channel_name' => 'private-platform'])
+        $this->postJson(self::platformUrl('/api/tenant-broadcasting/auth'), [...$channel, 'channel_name' => 'private-platform'])
             ->assertForbidden();
     }
 

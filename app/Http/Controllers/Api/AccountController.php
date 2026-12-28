@@ -266,7 +266,7 @@ class AccountController extends Controller
 
     public function googleCallback(Request $request): RedirectResponse
     {
-        $frontUrl = config('app.frontend_url');
+        $frontUrl = tenant() ? app(\App\Services\Ingreso\EnrollmentIntake::class)->baseUrl() : config('frontend.platform_url');
 
         if (empty($request->query('code')) || empty($request->query('state'))) {
             return redirect()->away($frontUrl.'/account/settings?google=error');

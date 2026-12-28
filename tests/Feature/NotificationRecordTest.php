@@ -354,7 +354,7 @@ final class NotificationRecordTest extends TestCase
                 'groupToken' => OpaqueUrlToken::for('grupo', $group->id), 'areaToken' => OpaqueUrlToken::for('area', $area->id),
                 'subjectToken' => OpaqueUrlToken::for('materia', $subject->id)];
         });
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $fixture = [...$tokens, 'school' => $school, 'base' => $base,
             'sheet' => $base.'/evaluacion/planillas/'.$tokens['assignmentToken'].'/'.$tokens['periodToken']];
         $this->gradebookAuthenticate($fixture, 'rector');
@@ -453,7 +453,7 @@ final class NotificationRecordTest extends TestCase
                 OpaqueUrlToken::for('grado', $grade->id), OpaqueUrlToken::for('grupo', $group->id), OpaqueUrlToken::for('materia', $subject->id)];
         });
         $this->withToken($bearer);
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $preUrl = $base.'/preinformes/'.$periodToken;
         $input = ['version' => 0, 'usar_preinformes' => true, 'fechas_estrictas' => false, 'modo' => 'WEIGHTED_AVERAGE',
             'preinformes' => [['nombre' => 'Primero', 'peso' => '40'], ['nombre' => 'Segundo', 'peso' => '60']]];
@@ -564,7 +564,7 @@ final class NotificationRecordTest extends TestCase
                 OpaqueUrlToken::for('grado', $grade->id), $subjects];
         });
         $this->withToken($bearer);
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $url = $base.'/siee/'.$yearToken;
         $configuration = ['usar_areas' => true, 'modo_area' => 'WEIGHTED_AVERAGE',
             'modo_asignatura' => 'SIMPLE_AVERAGE', 'modo_anual' => 'SIMPLE_AVERAGE',
@@ -628,7 +628,7 @@ final class NotificationRecordTest extends TestCase
             return [$rector->createToken('test')->plainTextToken, OpaqueUrlToken::for('ano-lectivo', $year->id)];
         });
         $this->withToken($bearer);
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $resources = [
             'escalas' => ['module' => 'scale', 'input' => ['nombre' => 'Escala institucional', 'tipo' => 'numerica',
                 'nivel_educativo' => null, 'valor_min' => 1, 'valor_max' => 5, 'decimales' => 1,
@@ -733,7 +733,7 @@ final class NotificationRecordTest extends TestCase
                 OpaqueUrlToken::for('grupo', $group->id), OpaqueUrlToken::for('usuario', $teacher->id)];
         });
         $this->withToken($bearer);
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $annual = ['ano_lectivo_token' => $yearToken];
         $area = $this->postJson($base.'/plan-estudios/areas?opaque=1', $annual + ['nombre' => 'Ciencias'])
             ->assertCreated()->assertHeader('X-Notification-Record')->json('data.url_token');
@@ -822,7 +822,7 @@ final class NotificationRecordTest extends TestCase
                 OpaqueUrlToken::for('usuario', $teacher->id)];
         });
         $this->withToken($bearer);
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $resources = [
             'jornadas' => ['module' => 'jornada', 'input' => ['sede_token' => $campusToken,
                 'nombre' => 'Mañana', 'hora_inicio' => '07:00', 'hora_fin' => '12:00']],
@@ -916,7 +916,7 @@ final class NotificationRecordTest extends TestCase
 
             return [$rector->createToken('test')->plainTextToken, $other->createToken('test')->plainTextToken];
         });
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
         $this->withToken($bearer);
         $input = ['nombre' => '2028', 'tipo_calendario' => 'A', 'fecha_inicio' => '2028-01-01',
             'fecha_fin' => '2028-12-31', 'num_periodos' => 4, 'periodo_sumatorio' => false];
@@ -970,7 +970,7 @@ final class NotificationRecordTest extends TestCase
         });
         $this->withToken($token2);
         app('auth')->forgetGuards();
-        $this->getJson('http://'.$otherSchool->slug.'.localhost/api/notification-records')
+        $this->getJson(self::schoolUrl($otherSchool->slug, '/api/notification-records'))
             ->assertOk()->assertJsonCount(0, 'data');
         $this->withHeaders(['Authorization' => '']);
         app('auth')->forgetGuards();

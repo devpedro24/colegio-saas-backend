@@ -14,6 +14,7 @@ use Brick\Math\BigDecimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Support\Storage\DiskFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -127,8 +128,8 @@ final class EscalaOpcionController extends Controller
     {
         $option = EscalaOpcion::where('escala_id', $escala)->findOrFail($opcion);
         abort_unless($option->imagen_path && Storage::disk('tenant')->exists($option->imagen_path), 404);
-        $etag = substr(hash_file('sha256', Storage::disk('tenant')->path($option->imagen_path)), 0, 16);
-        $response = response()->file(Storage::disk('tenant')->path($option->imagen_path), [
+        $etag = substr(DiskFile::sha256('tenant', $option->imagen_path), 0, 16);
+        $response = DiskFile::respond('tenant', $option->imagen_path, [
             'Content-Type' => 'image/png', 'Cache-Control' => 'private, max-age=3600',
             'X-Content-Type-Options' => 'nosniff',
         ]);

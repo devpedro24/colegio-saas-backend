@@ -47,8 +47,8 @@ class PasswordRecoveryTenantTest extends TestCase
             $schools[] = $school;
         }
         [$first, $second] = $schools;
-        $firstApi = 'http://'.$first->slug.'.localhost/api';
-        $secondApi = 'http://'.$second->slug.'.localhost/api';
+        $firstApi = self::schoolUrl($first->slug, '/api');
+        $secondApi = self::schoolUrl($second->slug, '/api');
         $firstUser = $first->run(fn () => User::where('email', $email)->firstOrFail());
         $first->run(fn () => User::where('email', $email)->firstOrFail()->createToken('old'));
         $response = $this->postJson($firstApi.'/forgot-password/otp', ['email' => $email])->assertOk();
@@ -56,7 +56,7 @@ class PasswordRecoveryTenantTest extends TestCase
         $data = ['email' => $email, 'code' => $code, 'challenge' => $response->json('challenge'),
             'password' => 'NewSchoolPassword!123', 'password_confirmation' => 'NewSchoolPassword!123'];
         $this->postJson($secondApi.'/reset-password/otp', $data)->assertUnprocessable();
-        $this->postJson('http://localhost/api/reset-password/otp', $data)->assertUnprocessable();
+        $this->postJson(self::platformUrl('/api/reset-password/otp'), $data)->assertUnprocessable();
         // Different school may send its own code to the same email without consuming the first.
         $this->postJson($secondApi.'/forgot-password/otp', ['email' => $email])->assertOk();
         $this->postJson($firstApi.'/reset-password/otp', $data)->assertOk();

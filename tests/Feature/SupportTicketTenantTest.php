@@ -46,8 +46,8 @@ class SupportTicketTenantTest extends TestCase
         $admin=User::create(['name'=>'GirGit team','email'=>'support@tests.test','password'=>'Password!123','role'=>'superadmin','status'=>'active','must_change_password'=>false]);
         $adminToken=$admin->createToken('platform')->plainTextToken;
         [$first,$rector]=$this->school('first-support');[$second,$other]=$this->school('second-support');
-        $base='http://'.$first->slug.'.localhost/api/support/tickets';
-        $otherBase='http://'.$second->slug.'.localhost/api/support/tickets';
+        $base=self::schoolUrl($first->slug, '/api/support/tickets');
+        $otherBase=self::schoolUrl($second->slug, '/api/support/tickets');
         $data=['subject'=>'Cannot save the report','category'=>'tecnico','body'=>'The report does not save when I click continue.','request_key'=>str_repeat('a',24),'priority'=>true,'status'=>'resuelto'];
         $this->token($rector);
         $saved=$this->postJson($base,$data)->assertCreated()->assertJsonPath('data.priority',false)->assertJsonPath('data.status','abierto')
@@ -70,7 +70,7 @@ class SupportTicketTenantTest extends TestCase
         $this->token($teacher);$this->getJson($base)->assertForbidden();$this->postJson($base,$data)->assertForbidden();
         if(tenancy()->initialized)tenancy()->end();
         $this->token($adminToken);
-        $platform='http://localhost/api/platform/support/tickets';
+        $platform=self::platformUrl('/api/platform/support/tickets');
         $this->getJson($platform)->assertOk()->assertJsonCount(1,'data');
         $this->postJson($platform.'/'.$token.'/messages',['body'=>'We are reviewing your report.','request_key'=>str_repeat('c',24)])->assertOk();
         $version=SupportTicket::first()->version;

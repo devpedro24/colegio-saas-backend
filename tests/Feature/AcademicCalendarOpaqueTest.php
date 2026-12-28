@@ -11,13 +11,13 @@ use App\Models\User;
 use App\Services\TenantProvisioner;
 use App\Support\OpaqueUrlToken;
 use Database\Seeders\DatabaseSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\RefreshCampusDatabase;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 final class AcademicCalendarOpaqueTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshCampusDatabase;
 
     protected function tearDown(): void
     {
@@ -54,7 +54,7 @@ final class AcademicCalendarOpaqueTest extends TestCase
                 OpaqueUrlToken::for('ano-lectivo', $year->id)];
         });
         $this->withToken($bearer);
-        $base = 'http://'.$school->slug.'.localhost/api';
+        $base = self::schoolUrl($school->slug, '/api');
 
         $this->getJson($base.'/anos-lectivos')->assertOk()
             ->assertJsonPath('data.0.url_token', $yearToken)
@@ -62,7 +62,7 @@ final class AcademicCalendarOpaqueTest extends TestCase
         $this->getJson($base.'/anos-lectivos/'.$yearId)->assertNotFound();
         $this->getJson($base.'/anos-lectivos?opaque=0')->assertUnprocessable();
         $this->withHeader('X-Tenant', $school->id)
-            ->getJson('http://localhost/api/anos-lectivos')->assertOk()
+            ->getJson(self::platformUrl('/api/anos-lectivos'))->assertOk()
             ->assertJsonPath('data.0.url_token', $yearToken)
             ->assertJsonMissingPath('data.0.id');
 

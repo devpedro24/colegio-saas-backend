@@ -12,6 +12,7 @@ use App\Models\Academico\AnoLectivo;
 use App\Models\Academico\Grupo;
 use App\Models\Academico\Nivel;
 use App\Models\Plan;
+use App\Models\PlatformDemoRequest;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\DashboardCache;
@@ -114,10 +115,12 @@ final class DashboardController extends Controller
             $counts = (clone $schools)->toBase()->groupBy('status', 'plan')->selectRaw('status, plan, count(*) as cantidad')->get();
             $plans = Plan::orderBy('name')->get(['key', 'name', 'is_active']);
             $byPlan = $counts->groupBy('plan')->map->sum('cantidad');
+            $pendingDemos = PlatformDemoRequest::whereNull('reviewed_at')->count();
 
             return ['total' => $counts->sum('cantidad'), 'activos' => $counts->where('status', 'active')->sum('cantidad'),
                 'configurando' => $counts->whereIn('status', ['configuring', 'provisioning'])->sum('cantidad'),
                 'planes_activos' => $plans->where('is_active', true)->count(),
+                'pendientes' => $pendingDemos > 0 ? [['tipo' => 'revisar_demo', 'cantidad' => $pendingDemos]] : [],
                 'planes' => $plans->map(fn ($p) => ['key' => $p->key, 'nombre' => $p->name, 'cantidad' => (int) $byPlan->get($p->key, 0)])->all(),
                 'recientes' => $schools->orderByDesc('created_at')->orderBy('slug')->limit(4)->get(['name', 'slug'])
                     ->map(fn ($s) => ['nombre' => $s->name, 'slug' => $s->slug])->all()];

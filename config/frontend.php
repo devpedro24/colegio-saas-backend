@@ -1,6 +1,13 @@
 <?php
 
+$origin = \App\Support\CampusOrigin::configured();
+$baseDomain = $origin->host;
+$platformDomain = 'app.'.$baseDomain;
+
 return [
-    // Origen confiable del frontend. Los tenants usan su dominio registrado y este puerto/esquema.
-    'url' => env('FRONTEND_URL', 'http://localhost:5173'),
+    'url' => $origin->url(),
+    'base_domain' => $baseDomain,
+    'public_hosts' => $baseDomain === 'localhost' ? ['localhost', '127.0.0.1', '[::1]'] : [$baseDomain],
+    'platform_domain' => $platformDomain,
+    'platform_url' => $origin->platformUrl(),
 ];

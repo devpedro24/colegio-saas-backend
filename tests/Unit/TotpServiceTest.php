@@ -28,7 +28,7 @@ class TotpServiceTest extends TestCase
 
         $this->assertStringStartsWith('otpauth://totp/', $url);
         $this->assertStringContainsString('secret=ABCDEFGH', $url);
-        $this->assertStringContainsString('issuer=Colegio', $url);
+        $this->assertStringContainsString('issuer=GirCampus', $url);
         $this->assertStringContainsString('rector%40colegio.test', $url);
     }
 

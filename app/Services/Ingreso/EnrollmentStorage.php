@@ -8,11 +8,13 @@ use App\Models\Academico\AnoLectivo;
 use App\Models\Ingreso\Solicitud;
 use App\Models\StoredFile;
 use App\Support\OpaqueUrlToken;
+use App\Support\Storage\DiskFile;
 use App\Support\Storage\ReadableStorageName;
 use App\Support\Storage\StorageService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 use RuntimeException;
 use Throwable;
 
@@ -85,7 +87,7 @@ final class EnrollmentStorage
                 if (! $disk->exists($target) && ! $disk->copy($old, $target)) {
                     throw new RuntimeException('No se pudo organizar el expediente.');
                 }
-                if (hash_file('sha256', $disk->path($target)) !== $file->checksum) {
+                if (DiskFile::sha256($file->disk, $target) !== $file->checksum) {
                     throw new RuntimeException('La copia del documento no coincide con el original.');
                 }
                 // Metadata is central and commits before the old bytes are released.
@@ -101,6 +103,9 @@ final class EnrollmentStorage
     private function removeEmptyParents(string $diskName, string $directory): void
     {
         $disk = Storage::disk($diskName);
+        if (! ($disk->getAdapter() instanceof LocalFilesystemAdapter)) {
+            return;
+        }
         while (str_contains($directory, '/')) {
             if ($disk->files($directory) || $disk->directories($directory)) {
                 return;

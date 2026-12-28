@@ -46,7 +46,7 @@ return [
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
             'timeout' => null,
-            'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url(env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
+            'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url(env('APP_URL', \App\Support\CampusOrigin::configured()->platformUrl()), PHP_URL_HOST)),
         ],
 
         'ses' => [
@@ -108,12 +108,15 @@ return [
     |
     */
 
+    'platform_smtp_hosts' => array_values(array_filter(array_map('trim', explode(',',
+        env('PLATFORM_SMTP_HOSTS', 'smtp.gmail.com,smtp.office365.com'))))),
+
     'school_per_minute' => (int) env('SCHOOL_MAIL_PER_MINUTE', 10),
     'school_per_day' => (int) env('SCHOOL_MAIL_PER_DAY', 400),
 
     'from' => [
         'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),
-        'name' => env('MAIL_FROM_NAME', 'Example'),
+        'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'GirCampus')),
     ],
 
 ];

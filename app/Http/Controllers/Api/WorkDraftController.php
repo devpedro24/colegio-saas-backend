@@ -21,13 +21,18 @@ final class WorkDraftController extends Controller
     private function vault(Request $request): object
     {
         $user = $request->user()->getKey();
+        $vault = DB::table('work_draft_vaults')->where('user_id', $user);
+        if ($existing = $vault->first()) {
+            return $existing;
+        }
+
         DB::table('work_draft_vaults')->insertOrIgnore([
             'user_id' => $user,
             'scope' => rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '='),
             'encrypted_key' => Crypt::encryptString(base64_encode(random_bytes(32))),
         ]);
 
-        return DB::table('work_draft_vaults')->where('user_id', $user)->first();
+        return $vault->first();
     }
 
     private function response(array $data, int $status = 200): JsonResponse

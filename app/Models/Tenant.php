@@ -98,6 +98,10 @@ class Tenant extends BaseTenant implements TenantWithDatabase
             'id',
             'name',
             'slug',
+            'public_directory',
+            'departamento',
+            'municipio',
+            'referencia_publica',
             'legal_name',
             'nit',
             'plan',
@@ -143,6 +147,7 @@ class Tenant extends BaseTenant implements TenantWithDatabase
      * (RN-SE-*): solo se descifra para el superadmin cuando sigue vigente.
      */
     protected $casts = [
+        'public_directory' => 'boolean',
         'rector_temporary_password' => 'encrypted',
         'billing_date' => 'immutable_date',
     ];

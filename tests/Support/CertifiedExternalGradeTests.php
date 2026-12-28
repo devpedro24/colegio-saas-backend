@@ -1290,8 +1290,8 @@ trait CertifiedExternalGradeTests
             $this->postJson($this->base.'/constancias/verificar', ['codigo' => 'CF-000001'])->assertNotFound();
             $other = app(\App\Services\TenantProvisioner::class)->provision(['name' => 'Otro colegio', 'slug' => 'otro-certificado', 'plan' => 'premium',
                 'rector_email' => 'rector@otro-certificado.test'])['tenant'];
-            $this->postJson('http://otro-certificado.localhost/api/constancias/verificar', ['codigo' => $match[0]],
-                ['Origin' => 'http://otro-certificado.localhost'])->assertNotFound();
+            $this->postJson(self::schoolUrl('otro-certificado', '/api/constancias/verificar'), ['codigo' => $match[0]],
+                ['Origin' => self::schoolUrl('otro-certificado')])->assertNotFound();
             $foreign = $other->run(fn () => OpaqueUrlToken::for('matricula', $enrollment->id));
             $this->withToken($this->staffToken)->get($this->base.'/matriculas/'.$foreign.'/certificados-finales/'.$record['token'].'/pdf')->assertNotFound();
         }
@@ -1908,11 +1908,11 @@ trait CertifiedExternalGradeTests
         app('auth')->forgetGuards();
         $otherSchool = \App\Models\Tenant::where('slug', 'certificado-tramite')->firstOrFail();
         $otherSchool->update(['status' => 'active']);
-        $otherOrigin = 'http://'.$otherSchool->slug.'.localhost';
+        $otherOrigin = self::schoolUrl($otherSchool->slug);
         $this->withHeader('Origin', $otherOrigin)->withToken($anaSession)
             ->getJson($otherOrigin.'/api/ingreso/mis-resultados')->assertUnauthorized();
         app('auth')->forgetGuards();
-        $this->withHeader('Origin', 'http://inscripciones.localhost')->withToken($this->staffToken);
+        $this->withHeader('Origin', self::schoolUrl('inscripciones'))->withToken($this->staffToken);
         foreach ($assessments as $i => $assessment) {
             $this->get($assessmentPath.'/soportes/'.$assessment['archivo_token'])->assertOk()->assertDownload("quimica-$i.pdf");
             $approval = ['valor' => $assessment['propuesta']['valor'], 'version_escala' => $received['escala']['version'], 'criterio' => 'Soporte individual revisado.'];

@@ -37,22 +37,22 @@ class SupportTicketTest extends TestCase
     public function test_platform_inbox_and_conversation_use_public_selectors_and_pagination(): void
     {
         $this->admin(); $ticket=$this->ticket();
-        $this->getJson('/api/platform/support/tickets')->assertOk()->assertJsonCount(1,'data')
+        $this->getJson(self::platformUrl('/api/platform/support/tickets'))->assertOk()->assertJsonCount(1,'data')
             ->assertJsonMissingPath('data.0.id')->assertJsonMissingPath('data.0.tenant_id')->assertJsonMissingPath('data.0.requester_id');
-        $base='/api/platform/support/tickets/'.$ticket->url_token;
+        $base=self::platformUrl('/api/platform/support/tickets/').$ticket->url_token;
         $this->getJson($base)->assertOk()->assertJsonPath('messages.0.body','Initial support request.')
             ->assertJsonMissingPath('messages.0.author_id')->assertJsonMissingPath('data.request_key');
-        $this->getJson('/api/platform/support/tickets/'.$ticket->id)->assertNotFound();
-        $this->getJson('/api/platform/support/tickets/'.str_repeat('z',24))->assertNotFound();
-        $this->getJson('/api/platform/support/tickets?q=School')->assertJsonCount(1,'data');
-        $this->getJson('/api/platform/support/tickets?q=%')->assertJsonCount(0,'data');
-        $this->getJson('/api/platform/support/tickets?tenant_id=other')->assertUnprocessable();
+        $this->getJson(self::platformUrl('/api/platform/support/tickets/').$ticket->id)->assertNotFound();
+        $this->getJson(self::platformUrl('/api/platform/support/tickets/').str_repeat('z',24))->assertNotFound();
+        $this->getJson(self::platformUrl('/api/platform/support/tickets?q=School'))->assertJsonCount(1,'data');
+        $this->getJson(self::platformUrl('/api/platform/support/tickets?q=%'))->assertJsonCount(0,'data');
+        $this->getJson(self::platformUrl('/api/platform/support/tickets?tenant_id=other'))->assertUnprocessable();
     }
 
     public function test_replies_are_idempotent_and_closed_tickets_require_reopening(): void
     {
         $this->admin(); $ticket=$this->ticket();
-        $base='/api/platform/support/tickets/'.$ticket->url_token;
+        $base=self::platformUrl('/api/platform/support/tickets/').$ticket->url_token;
         $message=['body'=>'<script>literal support text</script>','request_key'=>str_repeat('a',24),'author_side'=>'colegio','author_name'=>'forged'];
         $this->postJson($base.'/messages',$message)->assertOk();
         $this->postJson($base.'/messages',$message)->assertOk();
@@ -69,14 +69,14 @@ class SupportTicketTest extends TestCase
 
     public function test_platform_permissions_validation_and_state_filters(): void
     {
-        $admin=$this->admin(); $ticket=$this->ticket(); $base='/api/platform/support/tickets/'.$ticket->url_token;
-        $this->getJson('/api/platform/support/tickets?status=missing')->assertUnprocessable();
-        $this->getJson('/api/platform/support/tickets?status=resuelto')->assertJsonCount(0,'data');
+        $admin=$this->admin(); $ticket=$this->ticket(); $base=self::platformUrl('/api/platform/support/tickets/').$ticket->url_token;
+        $this->getJson(self::platformUrl('/api/platform/support/tickets?status=missing'))->assertUnprocessable();
+        $this->getJson(self::platformUrl('/api/platform/support/tickets?status=resuelto'))->assertJsonCount(0,'data');
         $this->postJson($base.'/messages',['body'=>'x','request_key'=>str_repeat('f',24)])->assertUnprocessable();
         $this->putJson($base.'/state',['status'=>'missing','version'=>1])->assertUnprocessable();
         $admin->update(['role'=>'docente']); app('auth')->forgetGuards();
-        $this->getJson('/api/platform/support/tickets')->assertForbidden();
+        $this->getJson(self::platformUrl('/api/platform/support/tickets'))->assertForbidden();
         $this->flushHeaders(); app('auth')->forgetGuards();
-        $this->getJson('/api/platform/support/tickets')->assertUnauthorized();
+        $this->getJson(self::platformUrl('/api/platform/support/tickets'))->assertUnauthorized();
     }
 }

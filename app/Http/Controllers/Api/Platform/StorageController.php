@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\Platform;
 use App\Http\Controllers\Controller;
 use App\Models\StoredFile;
 use App\Models\Tenant;
+use App\Support\Storage\DiskFile;
 use App\Support\Storage\StorageException;
 use App\Support\Storage\StorageService;
 use App\Support\Storage\StoredFilePublicToken;
@@ -75,10 +76,10 @@ class StorageController extends Controller
             abort(404, 'Archivo no encontrado.');
         }
 
-        return response()->download($disk->path($stored->path), $stored->original_name, [
+        return DiskFile::respond($stored->disk, $stored->path, [
             'Content-Type' => $stored->mime,
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
-        ]);
+        ], $stored->original_name);
     }
 }

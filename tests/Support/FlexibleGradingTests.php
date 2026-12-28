@@ -38,14 +38,14 @@ trait FlexibleGradingTests
         }
         $this->withoutMiddleware(EnsureOnboardingComplete::class);
         $this->withHeader('X-Tenant', $this->school->id)->withToken($this->rector->createToken('web')->plainTextToken);
-        $path = 'http://localhost/api/evaluacion/planillas/'.OpaqueUrlToken::for('asignacion-docente', $this->assignment->id).'/'.OpaqueUrlToken::for('periodo', $period->id);
+        $path = self::platformUrl('/api/evaluacion/planillas/').OpaqueUrlToken::for('asignacion-docente', $this->assignment->id).'/'.OpaqueUrlToken::for('periodo', $period->id);
 
         return [$period, $enrollment, $path];
     }
 
     private function configurePreinformes(Periodo $period, array $changes = [])
     {
-        return $this->putJson('http://localhost/api/preinformes/'.OpaqueUrlToken::for('periodo', $period->id), [...[
+        return $this->putJson(self::platformUrl('/api/preinformes/').OpaqueUrlToken::for('periodo', $period->id), [...[
             'version' => 0, 'usar_preinformes' => true, 'modo' => 'WEIGHTED_AVERAGE', 'fechas_estrictas' => false,
             'preinformes' => [['nombre' => 'Primer avance', 'peso' => '40'], ['nombre' => 'Segundo avance', 'peso' => '60']],
         ], ...$changes]);
@@ -259,11 +259,11 @@ trait FlexibleGradingTests
         ]));
         $foreignPeriod = $other->run(fn () => OpaqueUrlToken::for('periodo', $period->id));
         $foreignYear = $other->run(fn () => OpaqueUrlToken::for('ano-lectivo', $this->year->id));
-        $this->getJson('http://localhost/api/preinformes?ano_lectivo_token='.$foreignYear)->assertNotFound();
+        $this->getJson(self::platformUrl('/api/preinformes?ano_lectivo_token=').$foreignYear)->assertNotFound();
         $data = ['version' => 0, 'usar_preinformes' => false, 'modo' => 'SIMPLE_AVERAGE', 'fechas_estrictas' => false, 'preinformes' => []];
-        $this->putJson('http://localhost/api/preinformes/'.$foreignPeriod, $data)->assertNotFound();
-        $this->withHeader('X-Legacy-Academic-Ids', '0')->putJson('http://localhost/api/preinformes/'.$period->id, $data)->assertNotFound();
-        $this->getJson('http://localhost/api/preinformes')->assertOk()->assertJsonMissingPath('data.anos.0.id')
+        $this->putJson(self::platformUrl('/api/preinformes/').$foreignPeriod, $data)->assertNotFound();
+        $this->withHeader('X-Legacy-Academic-Ids', '0')->putJson(self::platformUrl('/api/preinformes/').$period->id, $data)->assertNotFound();
+        $this->getJson(self::platformUrl('/api/preinformes'))->assertOk()->assertJsonMissingPath('data.anos.0.id')
             ->assertJsonMissingPath('data.periodos.0.id');
     }
 }

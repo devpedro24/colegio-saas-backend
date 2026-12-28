@@ -47,16 +47,16 @@ class PlanFeatureAlignmentTest extends TestCase
         ]);
         $this->withToken($admin->createToken('platform')->plainTextToken);
 
-        $this->putJson('/api/plans/estandar', [
+        $this->putJson(self::platformUrl('/api/plans/estandar'), [
             'key' => 'estandar', 'name' => 'Estándar', 'features' => ['academico'],
         ])->assertOk()->assertJsonPath('plan.features.0', 'nucleo');
-        $this->putJson('/api/plans/estandar', [
+        $this->putJson(self::platformUrl('/api/plans/estandar'), [
             'key' => 'estandar', 'name' => 'Estándar', 'features' => ['app_acudientes'],
         ])->assertUnprocessable()->assertJsonValidationErrors('features.0');
-        $this->postJson('/api/rbac/permissions', [
+        $this->postJson(self::platformUrl('/api/rbac/permissions'), [
             'key' => 'prueba.sin_plan', 'module' => 'Prueba', 'action' => 'Sin plan',
         ])->assertUnprocessable()->assertJsonValidationErrors('feature_key');
-        $this->postJson('/api/rbac/permissions', [
+        $this->postJson(self::platformUrl('/api/rbac/permissions'), [
             'key' => 'mensajes.acudientes', 'module' => 'Comunicaciones',
             'action' => 'Portal de acudientes', 'feature_key' => 'comunicacion_basica',
         ])->assertUnprocessable()->assertJsonValidationErrors('key');

@@ -18,6 +18,7 @@ use App\Support\Storage\StorageService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 
 /** One-time, idempotent layout migration for existing classroom attachments. */
 final class OrganizeAulaStoredFiles extends Command
@@ -27,6 +28,11 @@ final class OrganizeAulaStoredFiles extends Command
 
     public function handle(StorageService $service): int
     {
+        if (! (Storage::disk('tenant')->getAdapter() instanceof LocalFilesystemAdapter)) {
+            $this->error('Esta reorganización de archivos antiguos solo se ejecuta sobre el disco local.');
+
+            return self::FAILURE;
+        }
         $query = Tenant::query();
         if ($this->option('tenant')) $query->whereKey((string) $this->option('tenant'));
         $total = 0;

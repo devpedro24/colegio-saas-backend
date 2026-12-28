@@ -13,7 +13,17 @@ services:
       - office_lib:/var/lib/onlyoffice
       - office_logs:/var/log/onlyoffice
 
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [compartido]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - clamav_database:/var/lib/clamav
+
 volumes:
   office_data:
   office_lib:
   office_logs:
+  clamav_database:

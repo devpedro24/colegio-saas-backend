@@ -12,7 +12,7 @@ use App\Support\Storage\StorageException;
 use App\Support\Storage\StorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
+use App\Support\Storage\DiskFile;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -268,7 +268,8 @@ final class EnrollmentSubmission
             $identity = StoredFile::where('tenant_id', tenant()->getTenantKey())->findOrFail($doc->archivo_id);
         }
         if ($s->campana->configuracion['verificar_identidad_automaticamente'] ?? true) {
-            $this->reader->validate($this->reader->read(Storage::disk($identity->disk)->path($identity->path), $identity->mime), $data);
+            DiskFile::usingLocalPath($identity->disk, $identity->path,
+                fn (string $path) => $this->reader->validate($this->reader->read($path, $identity->mime), $data));
         }
         foreach ($remove as $key) {
             if ($latest->has($key)) {

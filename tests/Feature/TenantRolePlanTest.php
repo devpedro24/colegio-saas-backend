@@ -38,7 +38,7 @@ class TenantRolePlanTest extends TestCase
     public function test_standard_and_premium_keep_all_roles_when_switching_plans(): void
     {
         [$school, $rectorToken, $teacherToken, $teacherSelector] = $this->school('premium');
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         $this->withToken($rectorToken)->getJson($api.'/rbac/roles?per_page=1000')
             ->assertOk()->assertJsonPath('custom_role_limit', null);
         $first = $this->withToken($rectorToken)->postJson($api.'/rbac/roles', ['label' => 'Apoyo académico'])
@@ -62,7 +62,7 @@ class TenantRolePlanTest extends TestCase
     public function test_standard_blocks_excluded_features_even_for_rector(): void
     {
         [$school, $rectorToken] = $this->school('estandar');
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         $this->withToken($rectorToken)->postJson($api.'/rbac/roles', ['label' => 'Equipo académico'])->assertCreated();
         $this->withToken($rectorToken)->putJson($api.'/rbac/roles/rector/permissions/aula.ver_todas',
             ['granted' => true])->assertUnprocessable();
@@ -72,7 +72,7 @@ class TenantRolePlanTest extends TestCase
     public function test_premium_allows_multiple_roles_and_non_rector_cannot_manage_them(): void
     {
         [$school, $rectorToken, $teacherToken] = $this->school('premium');
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         app('auth')->forgetGuards();
         $this->withToken($teacherToken)->postJson($api.'/rbac/roles', ['label' => 'Prohibido'])->assertForbidden();
         app('auth')->forgetGuards();
@@ -87,7 +87,7 @@ class TenantRolePlanTest extends TestCase
     public function test_plan_downgrade_blocks_aula_api_and_reupgrade_restores_prior_grants(): void
     {
         [$school, , $teacherToken] = $this->school('premium');
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         $school->run(function (): void {
             $this->assertTrue(User::where('email', 'docente@roles.test')->firstOrFail()->can('aula.ver_asignadas'));
         });
@@ -110,7 +110,7 @@ class TenantRolePlanTest extends TestCase
     public function test_editing_plan_features_blocks_existing_permissions_without_tenant_reseed(): void
     {
         [$school, , $teacherToken] = $this->school('premium');
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         $plan = Plan::where('key', 'premium')->firstOrFail();
         $plan->update(['features' => array_values(array_diff($plan->features, ['aula']))]);
 
@@ -129,7 +129,7 @@ class TenantRolePlanTest extends TestCase
 
         app('auth')->forgetGuards();
         $permissions = $this->withToken($rectorToken)
-            ->getJson('http://'.$school->slug.'.localhost/api/me')
+            ->getJson(self::schoolUrl($school->slug, '/api/me'))
             ->assertOk()->json('user.permissions');
         $this->assertNotContains('academico.anos.gestionar', $permissions);
         $this->assertNotContains('boletines.emisiones.aprobar', $permissions);
@@ -157,7 +157,7 @@ class TenantRolePlanTest extends TestCase
 
             return OpaqueUrlToken::for('sede', $sede->id);
         });
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         $role = $this->withToken($rectorToken)->postJson($api.'/rbac/roles', ['label' => 'Apoyo sede'])
             ->assertCreated()->json('role.key');
         $this->withToken($rectorToken)->putJson($api.'/rbac/roles/'.$role.'/permissions/indicadores.grupo.editar',
@@ -183,7 +183,7 @@ class TenantRolePlanTest extends TestCase
         });
         app('auth')->forgetGuards();
         $this->assertContains('indicadores.grupo.editar',
-            $this->withToken($childTeacherToken)->getJson('http://'.$child->slug.'.localhost/api/me')
+            $this->withToken($childTeacherToken)->getJson(self::schoolUrl($child->slug, '/api/me'))
                 ->assertOk()->json('user.permissions'));
 
         app('auth')->forgetGuards();
@@ -207,7 +207,7 @@ class TenantRolePlanTest extends TestCase
     public function test_new_sede_inherits_roles_already_created_by_school(): void
     {
         [$school, $rectorToken] = $this->school('premium');
-        $api = 'http://'.$school->slug.'.localhost/api';
+        $api = self::schoolUrl($school->slug, '/api');
         $role = $this->withToken($rectorToken)->postJson($api.'/rbac/roles', ['label' => 'Equipo pedagógico'])
             ->assertCreated()->json('role.key');
         $this->withToken($rectorToken)->putJson($api.'/rbac/roles/'.$role.'/permissions/indicadores.grupo.editar',

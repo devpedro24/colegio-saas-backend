@@ -33,9 +33,9 @@ trait AcademicIndicatorTests
         $secretary->assignRole($role);
         $this->indicatorApi($secretary);
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
-        $this->getJson('http://localhost/api/evaluacion/catalogo?opaque=1&vista=planillas')
+        $this->getJson(self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=planillas'))
             ->assertOk()->assertJsonPath('data.anos.0.url_token', $yearToken);
-        $this->getJson('http://localhost/api/anos-lectivos?opaque=1')->assertForbidden();
+        $this->getJson(self::platformUrl('/api/anos-lectivos?opaque=1'))->assertForbidden();
     }
 
     public function test_indicator_read_permission_does_not_expose_student_catalog_without_roster_access(): void
@@ -48,12 +48,12 @@ trait AcademicIndicatorTests
             'fecha_inicio' => '2026-01-01', 'fecha_fin' => '2026-04-30', 'estado' => 'abierto']);
         $this->indicatorApi($this->teacher);
         $yearToken = OpaqueUrlToken::for('ano-lectivo', $this->year->id);
-        $this->getJson('http://localhost/api/evaluacion/catalogo?opaque=1&vista=planillas&ano_lectivo_token='.$yearToken)
+        $this->getJson(self::platformUrl('/api/evaluacion/catalogo?opaque=1&vista=planillas&ano_lectivo_token=').$yearToken)
             ->assertOk()->assertJsonCount(1, 'data.asignaciones')->assertJsonCount(0, 'data.matriculas');
-        $this->getJson('http://localhost/api/indicadores'.$this->indicatorContext($period))->assertOk();
-        $this->getJson('http://localhost/api/catalogos-academicos?opaque=1&tipo=grupos&ano_lectivo_token='.$yearToken)
+        $this->getJson(self::platformUrl('/api/indicadores').$this->indicatorContext($period))->assertOk();
+        $this->getJson(self::platformUrl('/api/catalogos-academicos?opaque=1&tipo=grupos&ano_lectivo_token=').$yearToken)
             ->assertOk();
-        $this->getJson('http://localhost/api/catalogos-academicos?opaque=1&tipo=estudiantes&ano_lectivo_token='.$yearToken)
+        $this->getJson(self::platformUrl('/api/catalogos-academicos?opaque=1&tipo=estudiantes&ano_lectivo_token=').$yearToken)
             ->assertForbidden();
     }
 
@@ -64,7 +64,7 @@ trait AcademicIndicatorTests
         $this->withHeader('X-Tenant', $this->school->id)
             ->withToken($user->createToken('test-indicator')->plainTextToken);
 
-        return 'http://localhost/api/indicadores';
+        return self::platformUrl('/api/indicadores');
     }
 
     private function indicatorContext(Periodo $period, ?Grupo $group = null): string
@@ -86,7 +86,7 @@ trait AcademicIndicatorTests
     {
         $this->rector->givePermissionTo(Permission::findOrCreate('indicadores.configurar', 'web'));
         $this->indicatorApi($this->rector);
-        $path = 'http://localhost/api/indicadores/politica/'.OpaqueUrlToken::for('ano-lectivo', $this->year->id).'?opaque=1';
+        $path = self::platformUrl('/api/indicadores/politica/').OpaqueUrlToken::for('ano-lectivo', $this->year->id).'?opaque=1';
         $version = $this->getJson($path)->assertOk()->json('data.version');
         $this->putJson($path, ['version' => $version, 'alcance' => $scope,
             'docente_puede_editar' => $teacherEdit, 'confirmar_copia' => $confirm])->assertOk();
@@ -98,7 +98,7 @@ trait AcademicIndicatorTests
         $this->assertFalse((bool) DB::table('politicas_indicadores')
             ->where('ano_lectivo_id', $this->year->id)->value('docente_puede_editar'));
         $this->indicatorApi($this->teacher);
-        $this->getJson('http://localhost/api/indicadores/politica/'
+        $this->getJson(self::platformUrl('/api/indicadores/politica/')
             .OpaqueUrlToken::for('ano-lectivo', $this->year->id).'?opaque=1')
             ->assertOk()->assertJsonPath('data.docente_puede_editar', false);
     }

@@ -47,14 +47,14 @@ class RbacSeeder extends Seeder
         $cells = RbacMatrixCell::all()->groupBy('role_key');
 
         // 1. Asegura permisos de spatie; recuerda cuales nacen ahora en este tenant.
-        $featureOf = [];
-        $isNewPermission = [];
-        foreach ($permissions as $perm) {
-            $featureOf[$perm->key] = $perm->feature_key;
-            $model = Permission::findOrCreate($perm->key, 'web');
-            if ($model->wasRecentlyCreated) {
-                $isNewPermission[$perm->key] = true;
-            }
+        $registered = Permission::where('guard_name', 'web')->pluck('name')->flip();
+        $now = now();
+        $new = $permissions->reject(fn ($perm) => $registered->has($perm->key))->keyBy('key');
+        $rows = $new->map(fn ($perm) => [
+            'name' => $perm->key, 'guard_name' => 'web', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        foreach ($rows->chunk(100) as $batch) {
+            Permission::query()->insertOrIgnore($batch->values()->all());
         }
 
         // 2. Asegura roles y aplica grants segun matriz + plan.
@@ -62,14 +62,15 @@ class RbacSeeder extends Seeder
             $role = Role::findOrCreate($rbacRole->key, 'web');
             $roleCells = ($cells[$rbacRole->key] ?? collect())->keyBy('permission_key');
             $granted = $role->permissions()->pluck('name')->flip(); // name => idx
+            $grant = [];
 
             foreach ($permissions as $perm) {
                 $key = $perm->key;
                 $has = isset($granted[$key]);
-                $feature = $featureOf[$key];
+                $feature = $perm->feature_key;
                 $planAllowed = $feature === null || in_array($feature, $planFeatures, true);
                 $cell = $roleCells[$key] ?? null; // null = denegado
-                $isNew = $this->firstSeed || isset($isNewPermission[$key]);
+                $isNew = $this->firstSeed || $new->has($key);
 
                 // Una celda denegada se revoca. Si solo cambió el plan, el grant
                 // queda guardado pero inefectivo: al recuperar la feature vuelve
@@ -87,7 +88,7 @@ class RbacSeeder extends Seeder
 
                 if ($cell->type === 'structural') {
                     if (! $has) {
-                        $role->givePermissionTo($key);
+                        $grant[] = $key;
                     }
 
                     continue;
@@ -96,11 +97,14 @@ class RbacSeeder extends Seeder
                 // Configurable: aplicar default solo si es nuevo; si no, preservar.
                 if ($isNew) {
                     if ($cell->default_granted && ! $has) {
-                        $role->givePermissionTo($key);
+                        $grant[] = $key;
                     } elseif (! $cell->default_granted && $has) {
                         $role->revokePermissionTo($key);
                     }
                 }
+            }
+            if ($grant !== []) {
+                $role->givePermissionTo($grant);
             }
         }
 

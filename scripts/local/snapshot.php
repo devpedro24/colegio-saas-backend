@@ -72,7 +72,7 @@ function createSnapshot(string $archive, string $key, string $temp, string $back
     if (is_file($frontEnv)) {
         addFile($zip, $items, $frontEnv, 'file', 'frontend/.env.local', $key);
     }
-    foreach (['storage/app/private','storage/app/public','storage/app/tenants','storage/fonts'] as $folder) {
+    foreach (['storage/app','storage/fonts'] as $folder) {
         if (!is_dir($backend.'/'.$folder)) {
             continue;
         }
@@ -99,7 +99,7 @@ function destination(string $name, string $backend, string $workspace): string
     if ($name === 'frontend/.env.local') {
         return $workspace.'/colegio-saas-frontend/.env.local';
     }
-    if ($name !== 'backend/.env' && (!preg_match('#^backend/storage/(app/(private|public|tenants)|fonts)/.+#D', $name)
+    if ($name !== 'backend/.env' && (!preg_match('#^backend/storage/(app|fonts)/[^/]+(?:/[^/]+)*$#D', $name)
         || preg_match('#(?:^|/)\.{1,2}(?:/|$)|[\\\\:\x00]#', $name))) {
         throw new RuntimeException('Ruta inesperada en el respaldo.');
     }

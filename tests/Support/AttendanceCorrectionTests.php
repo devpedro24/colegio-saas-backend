@@ -46,7 +46,7 @@ trait AttendanceCorrectionTests
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-02-03T04:59:59Z'));
         try {
             [$period, $payload] = $this->sameDayAttendanceFixture();
-            $url = 'http://localhost/api/asistencias?opaque=1';
+            $url = self::platformUrl('/api/asistencias?opaque=1');
             $this->putJson($url, $payload)->assertOk()->assertJsonPath('data.version', 1);
             $payload['version'] = 1;
             $payload['marcas'][0]['estado'] = 'presente';
@@ -106,7 +106,7 @@ trait AttendanceCorrectionTests
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-02-03T04:59:59Z'));
         try {
             [$period, $payload] = $this->sameDayAttendanceFixture();
-            $url = 'http://localhost/api/asistencias?opaque=1';
+            $url = self::platformUrl('/api/asistencias?opaque=1');
             $this->putJson($url, $payload)->assertOk();
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-02-03T05:00:00Z'));
             $payload['version'] = 1;
@@ -121,13 +121,13 @@ trait AttendanceCorrectionTests
 
             $this->attendanceActor($this->teacher);
             $period->update(['estado' => 'cerrado']);
-            $request = $this->postJson('http://localhost/api/asistencias/solicitudes?opaque=1', [
+            $request = $this->postJson(self::platformUrl('/api/asistencias/solicitudes?opaque=1'), [
                 'matricula_token' => $payload['marcas'][0]['matricula_token'],
                 'asignacion_token' => $payload['asignacion_token'],
                 'marcas' => [['sesion_token' => $payload['sesion_token'], 'fecha' => $payload['fecha']]],
                 'motivo' => 'La inasistencia se marcó por error y se solicita justificar.',
             ])->assertCreated()->assertJsonPath('data.estado', 'pendiente_aprobacion');
-            $resolution = 'http://localhost/api/asistencias/solicitudes/'.$request->json('data.token').'/resolucion?opaque=1';
+            $resolution = self::platformUrl('/api/asistencias/solicitudes/').$request->json('data.token').'/resolucion?opaque=1';
             $this->putJson($resolution, ['decision' => 'aprobar'])->assertForbidden();
             $this->attendanceActor($this->rector);
             $this->putJson($resolution, ['decision' => 'aprobar'])->assertOk()->assertJsonPath('data.estado', 'aprobada');

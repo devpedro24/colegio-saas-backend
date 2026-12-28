@@ -26,11 +26,7 @@ final class SedeConfiguration
         if ($domain !== $short) {
             return $domain;
         }
-        $base = collect(config('tenancy.central_domains'))->first(
-            fn ($host) => request()->getHost() === $host || str_ends_with(request()->getHost(), '.'.$host),
-            config('tenancy.central_domains')[0]);
-
-        return $domain.'.'.$base;
+        return $domain.'.'.config('frontend.base_domain');
     }
 
     public function validate(Request $request, ?Sede $sede = null): array

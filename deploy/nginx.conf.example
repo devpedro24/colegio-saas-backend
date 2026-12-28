@@ -8,9 +8,40 @@ server {
     server_name colegio.example *.colegio.example;
     return 301 https://$host$request_uri;
 }
+# Public site. Unknown page URLs return to the public home.
 server {
     listen 443 ssl;
-    server_name colegio.example *.colegio.example;
+    server_name colegio.example;
+    ssl_certificate /etc/letsencrypt/live/colegio.example/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/colegio.example/privkey.pem;
+    root /srv/colegio/frontend/dist;
+    location = / { try_files /campus.html =404; }
+    location = /index.html { return 302 /; }
+    location = /campus.html { return 302 /; }
+    location = /favicon.ico { try_files $uri =404; }
+    location = /media/campus-girgit.webp { try_files $uri =404; }
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+    location ~ ^/assets/(campus-[\w-]+\.(js|css)|classroom-[\w-]+\.webp|modulepreload-polyfill-[\w-]+\.js)$ { try_files $uri =404; }
+    location /assets/ { return 404; }
+    location ~ ^/api/publico/(demo|colegio|colegios/buscar)$ {
+        client_max_body_size 12k;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /srv/colegio/backend/public/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_param HTTPS on;
+        fastcgi_param HTTP_HOST $http_host;
+        fastcgi_pass 127.0.0.1:9000;
+    }
+    location ^~ /bulletin-editor/assets/fonts/ { try_files $uri =404; }
+    location /api/ { return 404; }
+    location / { return 302 /; }
+}
+server {
+    listen 443 ssl;
+    server_name app.colegio.example *.colegio.example;
     ssl_certificate /etc/letsencrypt/live/colegio.example/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/colegio.example/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
@@ -31,6 +62,7 @@ server {
         add_header Cache-Control 'public, max-age=31536000, immutable';
         add_header X-Content-Type-Options nosniff always;
     }
+    location = /campus.html { return 302 /; }
     location = /index.html { add_header Cache-Control 'no-cache'; }
     location / { try_files $uri $uri/ /index.html; }
 

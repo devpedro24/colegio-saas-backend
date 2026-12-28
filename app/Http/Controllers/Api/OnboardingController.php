@@ -12,6 +12,7 @@ use App\Services\LogoProcessor;
 use App\Services\TenantOnboarding;
 use App\Support\Audit\AuditLogger;
 use App\Support\InstitutionInput;
+use App\Support\Storage\DiskFile;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -124,15 +125,15 @@ class OnboardingController extends Controller
 
     public function logo(Request $request): BinaryFileResponse
     {
-        $file = TenantOnboarding::logoFile();
-        abort_if($file === null, 404);
+        $path = TenantOnboarding::logoReadPath();
+        abort_unless(Storage::disk('tenant')->exists($path), 404);
 
         $institution = DatosInstitucionales::query()->first();
         $version = substr($institution?->logo_version
-            ?: hash_file('sha256', $file), 0, 12);
+            ?: DiskFile::sha256('tenant', $path), 0, 12);
         abort_if($request->has('v') && $request->query('v') !== $version, 404);
 
-        $response = response()->file($file, [
+        $response = DiskFile::respond('tenant', $path, [
             'Content-Type' => 'image/png',
             'Cache-Control' => $request->has('v') ? 'public, max-age=31536000, immutable' : 'public, no-cache',
             'X-Content-Type-Options' => 'nosniff',

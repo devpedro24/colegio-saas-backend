@@ -46,7 +46,7 @@ trait RecoveryPresentationTests
         $scope = ['matricula_token' => OpaqueUrlToken::for('matricula', $enrollment->id),
             'asignacion_token' => OpaqueUrlToken::for('asignacion-docente', $this->assignment->id),
             'periodo_token' => OpaqueUrlToken::for('periodo', $period->id)];
-        $api = 'http://localhost/api/evaluacion/recuperaciones';
+        $api = self::platformUrl('/api/evaluacion/recuperaciones');
 
         return [$api, $scope, $period, $enrollment];
     }

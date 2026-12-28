@@ -385,8 +385,8 @@ trait EnrollmentTrajectoryTests
                 $this->assertSame(1, preg_match('/(?:[A-F0-9]{4}-){5}[A-F0-9]{4}/', $text, $match));
                 $this->postJson($this->base.'/constancias/verificar', ['codigo' => $match[0]])->assertOk()
                     ->assertExactJson(['data' => ['numero' => $number, 'colegio' => 'Inscripciones', 'fecha_expedicion' => '2027-02-19']]);
-                $this->postJson('http://otro-colegio.localhost/api/constancias/verificar', ['codigo' => $match[0]],
-                    ['Origin' => 'http://otro-colegio.localhost'])->assertNotFound();
+                $this->postJson(self::schoolUrl('otro-colegio', '/api/constancias/verificar'), ['codigo' => $match[0]],
+                    ['Origin' => self::schoolUrl('otro-colegio')])->assertNotFound();
             }
         }
     }
@@ -730,8 +730,8 @@ trait EnrollmentTrajectoryTests
                 return $user->createToken('perfil')->plainTextToken;
             });
             app('auth')->forgetGuards();
-            $this->withHeader('Origin', 'http://otro-grupo.localhost')->withToken($otherSession);
-            $otherFeed = 'http://otro-grupo.localhost/api/notification-updates';
+            $this->withHeader('Origin', self::schoolUrl('otro-grupo'))->withToken($otherSession);
+            $otherFeed = self::schoolUrl('otro-grupo', '/api/notification-updates');
             $this->getJson($otherFeed)->assertOk()->assertJsonPath('meta.total', 0);
             $this->getJson($otherFeed.'/movimientos/'.$notice['token'])->assertNotFound();
         }

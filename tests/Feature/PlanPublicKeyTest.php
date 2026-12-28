@@ -23,15 +23,15 @@ class PlanPublicKeyTest extends TestCase
         $token = $user->createToken('platform')->plainTextToken;
         $plan = Plan::updateOrCreate(['key' => 'estandar'], ['name' => 'Plan Seguro']);
 
-        $this->withToken($token)->getJson('/api/plans')->assertOk()
+        $this->withToken($token)->getJson(self::platformUrl('/api/plans'))->assertOk()
             ->assertJsonPath('data.0.key', 'estandar')
             ->assertJsonMissing(['id' => $plan->id]);
-        $this->getJson('/api/plans/'.$plan->id)->assertNotFound();
-        $this->getJson('/api/plans/'.$plan->key)->assertOk()
+        $this->getJson(self::platformUrl('/api/plans/'.$plan->id))->assertNotFound();
+        $this->getJson(self::platformUrl('/api/plans/'.$plan->key))->assertOk()
             ->assertJsonPath('plan.key', 'estandar')
             ->assertJsonMissing(['id' => $plan->id]);
 
-        $this->putJson('/api/plans/'.$plan->key, [
+        $this->putJson(self::platformUrl('/api/plans/'.$plan->key), [
             'key' => $plan->key, 'name' => 'Actualizado', 'features' => [],
         ])->assertOk()->assertJsonPath('plan.name', 'Actualizado')
             ->assertJsonMissing(['id' => $plan->id]);

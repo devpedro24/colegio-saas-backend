@@ -20,10 +20,12 @@ if (! $app->environment('testing') || config('database.default') !== 'pgsql'
 DatabaseConfig::generateDatabaseNamesUsing(fn ($tenant) => $database.'_t_'.substr(hash('sha256', $tenant->id), 0, 10));
 Queue::fake();
 
+$origin = new \App\Support\CampusOrigin(config('frontend.url'));
+$schoolUrl = $origin->url('inscripciones.'.$origin->host);
 $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
-$request = Request::create('http://inscripciones.localhost/api/'.$input['path'], 'POST',
+$request = Request::create($schoolUrl.'/api/'.$input['path'], 'POST',
     server: ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_ACCEPT_LANGUAGE' => 'es',
-        'HTTP_ORIGIN' => 'http://inscripciones.localhost', 'HTTP_AUTHORIZATION' => 'Bearer '.$input['session']],
+        'HTTP_ORIGIN' => $schoolUrl, 'HTTP_AUTHORIZATION' => 'Bearer '.$input['session']],
     content: json_encode($input['body'], JSON_THROW_ON_ERROR));
 $response = $kernel->handle($request);
 $body = $response->getStatusCode() === 204 ? [] : json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR);

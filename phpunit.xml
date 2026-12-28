@@ -18,6 +18,7 @@
         </include>
     </source>
     <php>
+        <env name="FRONTEND_URL" value="http://localhost"/>
         <env name="APP_ENV" value="testing"/>
         <env name="BROADCAST_CONNECTION" value="null" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>

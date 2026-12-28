@@ -22,7 +22,7 @@ class AccountSessionRevocationTest extends TestCase
     public function test_student_departure_is_manual_permissioned_and_preserves_account_without_access(): void
     {
         [$tenant, $rectorToken, $teacherId] = $this->schoolWithUser();
-        $api = 'http://'.$tenant->slug.'.localhost/api';
+        $api = self::schoolUrl($tenant->slug, '/api');
         [$studentId, $studentSelector, $studentToken] = $tenant->run(function () {
             $student = User::create([
                 'name' => 'Estudiante histórico', 'email' => 'estudiante-egreso@sesiones.test',
@@ -85,7 +85,7 @@ class AccountSessionRevocationTest extends TestCase
     public function test_suspending_a_user_revokes_an_existing_tenant_session(): void
     {
         [$tenant, $rectorToken, $targetId, $targetToken] = $this->schoolWithUser();
-        $api = 'http://'.$tenant->slug.'.localhost/api';
+        $api = self::schoolUrl($tenant->slug, '/api');
 
         $this->withToken($targetToken)->getJson($api.'/me')->assertOk();
 
@@ -114,7 +114,7 @@ class AccountSessionRevocationTest extends TestCase
         $tenant->run(fn () => User::findOrFail($targetId)->update(['status' => User::STATUS_INACTIVE]));
 
         app('auth')->forgetGuards();
-        $this->withToken($targetToken)->postJson('http://'.$tenant->slug.'.localhost/api/broadcasting/auth', [
+        $this->withToken($targetToken)->postJson(self::schoolUrl($tenant->slug, '/api/broadcasting/auth'), [
             'channel_name' => 'private-tenant.'.TenantChannelName::tokenForId((string) $tenant->id),
             'socket_id' => '123.456',
         ])->assertUnauthorized();
@@ -137,7 +137,7 @@ class AccountSessionRevocationTest extends TestCase
     public function test_admin_password_change_and_deletion_revoke_user_tokens(): void
     {
         [$tenant, $rectorToken, $targetId] = $this->schoolWithUser();
-        $api = 'http://'.$tenant->slug.'.localhost/api';
+        $api = self::schoolUrl($tenant->slug, '/api');
         app('auth')->forgetGuards();
 
         $this->withToken($rectorToken)->putJson($api.'/usuarios/'.$targetId, [
@@ -158,7 +158,7 @@ class AccountSessionRevocationTest extends TestCase
             'must_change_password' => true,
             'temporary_password' => 'TemporalSegura!123',
         ]));
-        $api = 'http://'.$tenant->slug.'.localhost/api';
+        $api = self::schoolUrl($tenant->slug, '/api');
 
         $listed = $this->withToken($rectorToken)->getJson($api.'/usuarios')->assertOk()->json('data');
         $user = collect($listed)->firstWhere('email', 'docente@sesiones.test');

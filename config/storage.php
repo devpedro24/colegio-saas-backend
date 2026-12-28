@@ -32,7 +32,7 @@ return [
     'aula_office_jwt_secret' => env('AULA_OFFICE_JWT_SECRET', ''),
     // Address used by ONLYOFFICE (not the browser) to read the signed original
     // and send callbacks. It may differ from the public APP_URL in local Docker.
-    'aula_office_backend_url' => env('AULA_OFFICE_BACKEND_URL', env('APP_URL', '')),
+    'aula_office_backend_url' => env('AULA_OFFICE_BACKEND_URL', env('APP_URL', \App\Support\CampusOrigin::configured()->platformUrl())),
 
     // Whitelist MIME: documentos, imagenes, media, comprimidos con excepciones.
     // Sin ejecutables (.exe/.php/.html/.svg con script...) (RN-AC-003).
