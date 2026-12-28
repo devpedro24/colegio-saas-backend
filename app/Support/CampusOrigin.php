@@ -40,6 +40,6 @@ final readonly class CampusOrigin
 
     public function platformUrl(): string
     {
-        return $this->url('app.'.$this->host);
+        return $this->url();
     }
 }

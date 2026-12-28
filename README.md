@@ -217,8 +217,8 @@ Con el servidor arriba (`http://127.0.0.1:8000`):
 
 | Contexto | Cómo |
 |---|---|
-| Portada pública (Vite) | `http://localhost:5173/` |
-| Central (plataforma) | `http://app.localhost:5173/auth` → acceso de administración |
+| Portada pública (Vite) | `http://localhost:5173/campus.html` |
+| Central (plataforma) | `http://localhost:5173/auth` → acceso de administración |
 | Colegio | `Host: colegio-san-jose.localhost` → datos de **su** BD |
 
 ```bash

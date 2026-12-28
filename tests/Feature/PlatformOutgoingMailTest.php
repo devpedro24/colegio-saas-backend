@@ -30,7 +30,7 @@ final class PlatformOutgoingMailTest extends TestCase
         $this->signIn('rector');
         $this->getJson(self::platformUrl(self::URL))->assertForbidden();
         $this->putJson(self::platformUrl(self::URL), self::DATA)->assertForbidden();
-        $this->getJson(self::publicUrl('/api/platform/outgoing-mail'))->assertNotFound();
+        $this->getJson(self::schoolUrl('inmaculada', self::URL))->assertNotFound();
         $this->assertFalse(PlatformMailSetting::query()->exists());
     }
 

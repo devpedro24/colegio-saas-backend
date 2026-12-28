@@ -36,7 +36,7 @@ final class PublicCampusTest extends TestCase
             ->putJson(self::platformUrl(self::SETTING), ['correo' => 'demos@example.test'])->assertOk()->assertJsonPath('correo', 'demos@example.test');
         $this->flushHeaders();
         $this->app['auth']->forgetGuards();
-        $this->getJson(self::publicUrl('/api/platform/demo-setting'))->assertNotFound();
+        $this->getJson(self::publicUrl(self::SETTING))->assertUnauthorized();
         $this->withHeader('Origin', self::publicUrl())->postJson(self::publicUrl(self::PUBLIC_FORM), self::DATA + ['to' => 'other@example.test'])
             ->assertOk()->assertJsonMissingPath('correo')->assertDontSee('demos@example.test');
         Mail::assertSent(CampusDemoRequest::class, 1);
@@ -87,7 +87,7 @@ final class PublicCampusTest extends TestCase
             ->assertJsonPath('data.0.subdominio', 'inmaculada-sur');
         $this->postJson(self::publicUrl('/api/publico/colegio'), ['codigo' => 'inmaculada'])
             ->assertOk()->assertJsonPath('codigo', 'inmaculada');
-        $this->postJson(self::platformUrl(self::DIRECTORY), ['nombre' => 'Inmaculada'])->assertNotFound();
+        $this->postJson(self::schoolUrl('app', self::DIRECTORY), ['nombre' => 'Inmaculada'])->assertNotFound();
     }
 
     public function test_only_the_superadministrator_can_manage_the_recipient(): void
@@ -102,7 +102,6 @@ final class PublicCampusTest extends TestCase
         $this->assertNull(PlatformDemoContact::email());
         $this->getJson(self::platformUrl(self::INBOX))->assertForbidden();
         $this->patchJson($review)->assertForbidden();
-        $this->getJson(self::publicUrl('/api/platform/solicitudes-demo'))->assertNotFound();
         $this->getJson(self::schoolUrl('inmaculada', '/api/platform/solicitudes-demo'))->assertNotFound();
     }
 
@@ -183,7 +182,7 @@ final class PublicCampusTest extends TestCase
         $this->withHeader('Origin', self::publicUrl())->postJson(self::publicUrl(self::PUBLIC_FORM), [
             'nombre' => '123', 'estudiantes' => 0, 'correo' => 'invalido',
         ])->assertUnprocessable()->assertJsonValidationErrors(['nombre', 'estudiantes', 'correo', 'colegio', 'cargo', 'celular']);
-        $this->postJson(self::platformUrl('/api/publico/demo'), self::DATA)->assertNotFound();
+        $this->postJson(self::schoolUrl('app', '/api/publico/demo'), self::DATA)->assertNotFound();
         $this->postJson(self::schoolUrl('inmaculada', '/api/publico/demo'), self::DATA)->assertNotFound();
         $this->assertDatabaseCount('platform_demo_requests', 0);
         $this->postJson(self::publicUrl('/api/publico/colegio'), ['codigo' => 'app'])->assertNotFound();
@@ -221,11 +220,8 @@ final class PublicCampusTest extends TestCase
         $this->getJson(self::platformUrl(self::INBOX).'?buscar='.str_repeat('a', 255))->assertUnprocessable()->assertJsonValidationErrors('buscar');
     }
 
-    public function test_public_routes_return_home_and_form_has_a_submission_limit(): void
+    public function test_public_form_has_a_submission_limit(): void
     {
-        foreach (['auth', 'out', 'dashboard', 'entrar'] as $path) {
-            $this->get(self::publicUrl('/').$path)->assertRedirect(config('frontend.url').'/');
-        }
         $this->withHeader('Origin', self::publicUrl());
         for ($attempt = 0; $attempt < 5; $attempt++) {
             $this->postJson(self::publicUrl(self::PUBLIC_FORM), [])->assertUnprocessable();

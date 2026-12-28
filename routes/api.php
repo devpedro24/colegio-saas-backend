@@ -35,8 +35,8 @@ foreach (config('frontend.public_hosts') as $publicHost) {
     });
 }
 
-// El acceso administrativo se sirve exclusivamente desde app.<dominio>.
-Route::domain(config('frontend.platform_domain'))->group(function () {
+// El acceso administrativo mantiene los dominios centrales de la plataforma.
+$platformRoutes = function (string $name) {
     Route::get('/branding/login', [LoginAppearanceController::class, 'publicShow']);
     Route::get('/branding/login/image', [LoginAppearanceController::class, 'publicImage']);
     Route::post('/login', [PlatformAuthController::class, 'login'])->middleware('throttle:account-security');
@@ -50,7 +50,7 @@ Route::domain(config('frontend.platform_domain'))->group(function () {
     Route::get('/storage/{file}/download', [StorageController::class, 'download'])
         ->where('file', '[A-Za-z0-9_-]{24}')
         ->middleware('signed')
-        ->name('storage.file');
+        ->name($name.'storage.file');
 
     // Callback de Google (anclar cuenta): PUBLICO (lo llama Google tras el
     // consentimiento). No puede ir bajo auth:sanctum.
@@ -180,13 +180,18 @@ Route::domain(config('frontend.platform_domain'))->group(function () {
             Route::post('/tenant-broadcasting/auth', fn (Request $request) => Broadcast::auth($request));
             require base_path('routes/tenant_academico.php');
         });
-});
+};
+
+foreach (config('tenancy.central_domains') as $centralDomain) {
+    $name = $centralDomain === config('frontend.platform_domain') ? '' : 'central-alias.'.$centralDomain.'.';
+    Route::domain($centralDomain)->group(fn () => $platformRoutes($name));
+}
 
 // El servidor de documentos puede usar un host interno distinto al del navegador.
 $officeHost = parse_url((string) config('storage.aula_office_backend_url'), PHP_URL_HOST);
-foreach (array_unique(array_filter([config('frontend.platform_domain'), $officeHost])) as $host) {
+foreach (array_unique(array_filter([...config('tenancy.central_domains'), $officeHost])) as $host) {
     Route::domain($host)->group(function () use ($host) {
-        $name = $host === config('frontend.platform_domain') ? '' : 'internal.';
+        $name = $host === config('frontend.platform_domain') ? '' : 'office-alias.'.$host.'.';
         Route::get('/aula/office-file/{file}/download', [StorageController::class, 'download'])
             ->where('file', '[A-Za-z0-9_-]{24}')->middleware('signed:relative')->name($name.'storage.office-file');
         Route::post('/aula/office-callback', AulaOfficeCallbackController::class)

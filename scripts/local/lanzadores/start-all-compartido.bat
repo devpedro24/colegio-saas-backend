@@ -47,7 +47,7 @@ start "GirGit compartido - Backend :8000" /D "%BACKEND_DIR%" cmd /k "php artisan
 start "GirGit compartido - Reverb :8080" /D "%BACKEND_DIR%" cmd /k "php artisan reverb:start --host=127.0.0.1"
 start "GirGit compartido - Cola" /D "%BACKEND_DIR%" cmd /k "php artisan queue:work --queue=realtime,default --sleep=5 --tries=3"
 start "GirGit compartido - Frontend :5173" /D "%FRONTEND_DIR%" cmd /k "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort"
-echo Campus GirGit compartido: http://app.localhost:5173/auth
+echo Campus GirGit compartido: http://localhost:5173/auth
 exit /b 0
 
 :error

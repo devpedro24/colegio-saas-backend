@@ -21,14 +21,11 @@ final class ResolveBrowserSession
 
     public function handle(Request $request, Closure $next): Response
     {
-        $public = in_array($request->getHost(), config('frontend.public_hosts'), true);
         if (! $request->is('api', 'api/*')) {
-            if ($public && ($request->isMethod('GET') || $request->isMethod('HEAD')) && ! $request->is('up')) {
-                return redirect()->away(config('frontend.url').'/');
-            }
             return $next($request);
         }
 
+        $public = in_array($request->getHost(), config('frontend.public_hosts'), true);
         $publicForm = $public && $request->isMethod('POST') && $request->is('api/publico/colegio', 'api/publico/colegios/buscar', 'api/publico/demo');
         if ($request->is('api/publico/*') && ! $publicForm) {
             return response()->json(['message' => 'Recurso no disponible.'], 404);
@@ -41,7 +38,7 @@ final class ResolveBrowserSession
             $request->headers->set('Accept', 'application/json');
         }
 
-        $central = $request->getHost() === config('frontend.platform_domain');
+        $central = in_array($request->getHost(), config('tenancy.central_domains'), true);
         if (! $publicForm && ! $central && ($public || in_array($request->getHost(), config('tenancy.base_domains'), true))) {
             $officeHost = parse_url((string) config('storage.aula_office_backend_url'), PHP_URL_HOST);
             if ($request->getHost() !== $officeHost || ! $request->is('api/aula/office-file/*/download', 'api/aula/office-callback')) {

@@ -21,11 +21,12 @@ class BrowserCookieAuthTest extends TestCase
 {
     use RefreshCampusDatabase;
 
-    public function test_public_host_does_not_accept_platform_requests(): void
+    public function test_base_domain_keeps_the_platform_login_and_protects_private_requests(): void
     {
-        $this->postJson(self::publicUrl('/api/login'), [])->assertNotFound();
-        $this->withToken('test')->getJson(self::publicUrl('/api/platform/dashboard/resumen'))->assertNotFound();
-        $this->getJson(self::platformUrl('/api/platform/dashboard/resumen'))->assertUnauthorized();
+        $this->assertSame(self::publicUrl(), self::platformUrl());
+        $this->postJson(self::publicUrl('/api/login'), [])->assertUnprocessable();
+        $this->getJson(self::publicUrl('/api/platform/dashboard/resumen'))->assertUnauthorized();
+        $this->getJson(self::schoolUrl('app', '/api/platform/dashboard/resumen'))->assertUnauthorized();
     }
 
     protected function setUp(): void
